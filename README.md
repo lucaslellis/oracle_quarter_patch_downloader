@@ -258,13 +258,13 @@ At present this will download every version of a patch file that is available.
 If you already have Docker in place, it's possible to run the downloader the following way:
 
   ```bash
-  sudo docker run -it --rm \
-    -u "$(id -u):$(id -g)" \
-    -v "<path of where the patches will be downloaded>:/patches" \
+  sudo docker run -it --rm                                     \
+    -u "$(id -u):$(id -g)"                                     \
+    -v <path of where the patches will be downloaded>:/patches \
     -v <path to config.json file>/config.json:/app/config.json \
-    # optional
-    -v <path to patches.csv file>/config.json:/app/patches.csv \
-    # using latest image version
+    # optional                                                 \
+    -v <path to patches.csv file>/patches.csv:/app/patches.csv \
+    # using latest image version                               \
     ghcr.io/lucaslellis/oracle_quarter_patch_downloader:latest
   ```
 
