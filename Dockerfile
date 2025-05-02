@@ -1,6 +1,8 @@
 # Use python:3.12-slim as the base image
 FROM python:3.12-slim
 
+LABEL org.opencontainers.image.description="Docker image for Oracle Quarter Patch Downloader - https://github.com/lucaslellis/oracle_quarter_patch_downloader"
+
 # Set the working directory
 WORKDIR /app
 
