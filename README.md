@@ -253,6 +253,23 @@ list of patches and platforms and download the relevant patch zip files. Use
 
 At present this will download every version of a patch file that is available.
 
+### Docker
+
+If you already have Docker in place, it's possible to run the downloader the following way:
+
+  ```bash
+  sudo docker run -it --rm \
+    -u "$(id -u):$(id -g)" \
+    -v "<path of where the patches will be downloaded>:/patches" \
+    -v <path to config.json file>/config.json:/app/config.json \
+    # optional
+    -v <path to patches.csv file>/config.json:/app/patches.csv \
+    # using latest image version
+    ghcr.io/your-username/oracle-patch-downloader:latest
+  ```
+
+Remember to set the path on `config.json` to `/patches`.
+
 ## References
 
 * [Sun patch download options](https://blogs.oracle.com/solaris/post/useful-oracle-sun-patch-download-options-including-metadata-readmes).

@@ -1,3 +1,9 @@
 beautifulsoup4
 html5lib
 requests
+urllib3
+idna
+certifi
+typing_extensions
+soupsieve
+chardet
