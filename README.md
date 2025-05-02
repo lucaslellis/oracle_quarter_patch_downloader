@@ -265,7 +265,7 @@ If you already have Docker in place, it's possible to run the downloader the fol
     # optional
     -v <path to patches.csv file>/config.json:/app/patches.csv \
     # using latest image version
-    ghcr.io/your-username/oracle-patch-downloader:latest
+    ghcr.io/lucaslellis/oracle_quarter_patch_downloader:latest
   ```
 
 Remember to set the path on `config.json` to `/patches`.

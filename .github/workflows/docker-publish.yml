@@ -37,6 +37,6 @@ jobs:
           context: .
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/oracle-quarter-patch-downloader:${{ steps.vars.outputs.TAG }}
-            ghcr.io/${{ github.repository_owner }}/oracle-quarter-patch-downloader:latest
+            ghcr.io/${{ github.repository_owner }}/oracle_quarter_patch_downloader:${{ steps.vars.outputs.TAG }}
+            ghcr.io/${{ github.repository_owner }}/oracle_quarter_patch_downloader:latest
 
