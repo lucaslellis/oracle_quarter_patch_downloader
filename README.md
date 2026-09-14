@@ -41,6 +41,7 @@ Based on [getMOSPatch from Maris Elsins.](https://github.com/MarisElsins/getMOSP
               [-c CONFIG_FILE]
               [-p [ORACLE_PASSWORD]]
               [-u ORACLE_USERNAME] [-l] [-r]
+              [-j JOBS]
 
   Downloads Oracle recommended patches for the current quarter. Alternatively
   download patches specified in a csv file.
@@ -68,6 +69,10 @@ Based on [getMOSPatch from Maris Elsins.](https://github.com/MarisElsins/getMOSP
         Only prints the list of platform codes and names
     -r, --refresh-catalog
         Forcefully download a new em_catalog.zip
+    -j JOBS, --jobs JOBS  Maximum number of parallel file downloads.
+        Large files are additionally split into parallel
+        Range segments when the server honors them. Use 1
+        for sequential downloads. Defaults to 4.
 
   [lucas@vm01 oracle_quarter_patch_downloader]$
   ```
@@ -75,6 +80,17 @@ Based on [getMOSPatch from Maris Elsins.](https://github.com/MarisElsins/getMOSP
 * Use `-c/--config` to point at a different config file, e.g. one per
   environment (local vs Docker). If omitted, `config.json` in the script
   directory is used.
+
+* Downloads use up to 4 parallel files by default (`-j/--jobs`); files of
+  100 MB or more are additionally split into parallel Range segments when
+  `updates.oracle.com` honors them, otherwise they download single-stream.
+  Use `--jobs 1` for fully sequential downloads. In parallel mode a failed
+  file is logged without aborting the remaining downloads.
+* Progress display depends on the mode: `--jobs 1` shows the live
+  per-file percentage; with parallel downloads each finished file logs one
+  `Downloaded <name> (<MB> MB)` line instead (per-chunk updates from
+  concurrent files would garble each other). Run with `--debug` to see
+  Range-probe results and per-segment activity.
 
 ### Recomended Patches Mode
 

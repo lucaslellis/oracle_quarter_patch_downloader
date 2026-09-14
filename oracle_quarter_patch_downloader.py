@@ -285,6 +285,19 @@ def read_cli_args():
         help="Forcefully download a new em_catalog.zip",
         dest="refresh_catalog",
     )
+    cli_args_parser.add_argument(
+        "-j",
+        "--jobs",
+        type=int,
+        action="store",
+        required=False,
+        default=4,
+        help="Maximum number of parallel file downloads. "
+        "Large files are additionally split into parallel "
+        "Range segments when the server honors them. "
+        "Use 1 for sequential downloads. Defaults to %(default)s.",
+        dest="jobs",
+    )
 
     cli_args = cli_args_parser.parse_args()
     return cli_args
@@ -322,6 +335,10 @@ def main(argv=None):
 
     if config_json is None:
         logging.fatal("Invalid config file")
+        return 1
+
+    if cli_args.jobs is None or cli_args.jobs < 1:
+        logging.fatal("Invalid --jobs value: must be an integer >= 1")
         return 1
 
     for key in ("username", "password", "platforms", "target_dir"):
@@ -370,6 +387,7 @@ def main(argv=None):
         ),
         wanted_platforms=config_json["platforms"],
         target_dir=config_json["target_dir"],
+        max_workers=cli_args.jobs,
     )
 
     if cli_args.refresh_catalog:

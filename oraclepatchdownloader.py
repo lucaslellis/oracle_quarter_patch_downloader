@@ -15,6 +15,7 @@ Version: $Id$
 """
 
 import collections
+import concurrent.futures
 import datetime
 from enum import Enum
 import hashlib
@@ -23,6 +24,7 @@ import os
 import pathlib
 import re
 import shutil
+import threading
 import time
 import xml.etree
 import zipfile
@@ -43,6 +45,21 @@ _REQUEST_TIMEOUT = 30  # seconds
 
 _DESC_FILE_NAME = "description.txt"
 
+# Files at or above this size are downloaded in parallel Range segments
+# (when the server honors them) instead of a single stream.
+_SEGMENT_THRESHOLD = 100 * 1024 * 1024  # 100 MB
+
+# Upper bound on Range segments per file. Total concurrent connections
+# stay bounded by max_workers * _MAX_SEGMENTS_PER_FILE.
+_MAX_SEGMENTS_PER_FILE = 4
+
+# How many times a failed Range segment is retried before the file errors out.
+_SEGMENT_RETRIES = 3
+
+
+class _FallbackToSingleStream(Exception):
+    """Raised when the server ignores Range; the file is retried single-stream."""
+
 
 class OraclePatchDownloader:
     """Class that enables downloading Oracle patches
@@ -50,7 +67,9 @@ class OraclePatchDownloader:
     Author: Lucas Pimentel Lellis
     """
 
-    def __init__(self, username, password, wanted_platforms, target_dir="."):
+    def __init__(
+        self, username, password, wanted_platforms, target_dir=".", max_workers=4
+    ):
         """Creates an instance of OraclePatchDownloader
 
         Args:
@@ -60,6 +79,8 @@ class OraclePatchDownloader:
                 Oracle, that the user wants patches to be downloaded.
             target_dir (str): The target directory where patches are downloaded
                 Defaults to ".".
+            max_workers (int): Maximum number of parallel file downloads.
+                1 means sequential (previous behavior). Defaults to 4.
         """
         self.__cookie_jar = None
         self.__all_platforms = None
@@ -71,6 +92,10 @@ class OraclePatchDownloader:
         self.password = password
         self.target_dir = target_dir
         self.wanted_platforms = wanted_platforms
+        self.max_workers = (
+            max_workers if max_workers and max_workers > 0 else 1
+        )
+        self.__progress_lock = threading.RLock()
 
     def initialize_downloader(self, download_from_file):
         """Initializes the downloader.
@@ -191,29 +216,49 @@ class OraclePatchDownloader:
 
         pathlib.Path(dest_dir).mkdir(parents=True, exist_ok=True)
 
+        tasks = [
+            (
+                dl_link,
+                None,
+                dest_dir,
+                0,
+                dest_dir
+                + os.path.sep
+                + self.__extract_file_name_from_url(dl_link),
+            )
+            for dl_link in self.__download_links
+        ]
+
         total_downloaded_bytes = 0
-        for dl_link in self.__download_links:
-            try:
-                oracle_checksum = self.__obtain_sha256_checksum_oracle(dl_link)
-                total_downloaded_bytes += self.__download_link(
-                    dl_link,
-                    oracle_checksum,
-                    dest_dir,
-                    progress_function,
-                    dry_run_mode,
-                )
-            except ChecksumMismatch:
-                local_filename = (
-                    dest_dir
-                    + os.path.sep
-                    + self.__extract_file_name_from_url(dl_link)
-                )
-                error_str = (
-                    f"{local_filename}"
-                    " checksum does not match Oracle's checksum. "
-                    "Please remove it manually and download it again."
-                )
-                logging.error(error_str)
+        if self.max_workers <= 1:
+            for dl_link, _, task_dir, _, _ in tasks:
+                try:
+                    oracle_checksum = (
+                        self.__obtain_sha256_checksum_oracle(dl_link)
+                    )
+                    total_downloaded_bytes += self.__download_link(
+                        dl_link,
+                        oracle_checksum,
+                        task_dir,
+                        progress_function,
+                        dry_run_mode,
+                    )
+                except ChecksumMismatch:
+                    local_filename = (
+                        task_dir
+                        + os.path.sep
+                        + self.__extract_file_name_from_url(dl_link)
+                    )
+                    error_str = (
+                        f"{local_filename}"
+                        " checksum does not match Oracle's checksum. "
+                        "Please remove it manually and download it again."
+                    )
+                    logging.error(error_str)
+        else:
+            total_downloaded_bytes = self.__run_download_tasks(
+                tasks, progress_function, dry_run_mode
+            )
 
         return total_downloaded_bytes
 
@@ -248,6 +293,7 @@ class OraclePatchDownloader:
         dest_dir = self.target_dir + os.path.sep + patch_type.value
         desc_file_path_counter = collections.Counter()
         total_downloaded_bytes = 0
+        tasks = []
         for (
             reco_patch_comp_id,
             reco_patch_plat,
@@ -302,25 +348,50 @@ class OraclePatchDownloader:
                             f"{file.name} - {patch.description}",
                             file=desc_file,
                         )
-                        total_downloaded_bytes += int(file.size)
                         try:
-                            self.__download_link(
+                            file_size = int(file.size)
+                        except (TypeError, ValueError):
+                            logging.warning(
+                                "Skipping file with invalid size %r: %s",
+                                file.size,
+                                file.name,
+                            )
+                            continue
+                        total_downloaded_bytes += file_size
+                        tasks.append(
+                            (
                                 file.download_url,
                                 file.sha256sum,
                                 patch_dest_path,
-                                progress_function,
-                                dry_run_mode,
+                                file_size,
+                                file.name,
                             )
-                        except ChecksumMismatch:
-                            error_str = (
-                                f"{file.name}"
-                                " checksum does not match Oracle's checksum. "
-                                "Please remove it manually and download it "
-                                "again."
-                            )
-                            logging.error(error_str)
+                        )
 
                 desc_file_path_counter[desc_file_path] += 1
+
+        if self.max_workers <= 1:
+            for url, checksum, task_dir, _, label in tasks:
+                try:
+                    self.__download_link(
+                        url,
+                        checksum,
+                        task_dir,
+                        progress_function,
+                        dry_run_mode,
+                    )
+                except ChecksumMismatch:
+                    error_str = (
+                        f"{label}"
+                        " checksum does not match Oracle's checksum. "
+                        "Please remove it manually and download it "
+                        "again."
+                    )
+                    logging.error(error_str)
+        else:
+            # Per-task byte counts are discarded to keep accounting
+            # identical to sequential mode (sums of catalog sizes).
+            self.__run_download_tasks(tasks, progress_function, dry_run_mode)
 
         self.__remove_duplicate_lines_desc_files()
 
@@ -545,26 +616,44 @@ class OraclePatchDownloader:
         dldir = os.path.join(self.target_dir, subdir)
         bytes_downloaded = 0
         files_to_download = self.get_patch_info(patch_number, platform)
-        for file_to_download in files_to_download:
+        tasks = [
+            (
+                file_to_download["url"],
+                file_to_download.get("sha"),
+                dldir,
+                0,
+                file_to_download.get("name"),
+            )
+            for file_to_download in files_to_download
+        ]
+        if self.max_workers <= 1:
+            for file_to_download in files_to_download:
+                pathlib.Path(dldir).mkdir(parents=True, exist_ok=True)
+                logging.debug(
+                    "Downloading file %s", file_to_download["url"]
+                )
+                logging.debug("              to %s", dldir)
+                try:
+                    bytes_downloaded += self.__download_link(
+                        file_to_download["url"],
+                        file_to_download["sha"],
+                        dldir,
+                        progress_function,
+                        dry_run_mode,
+                    )
+                except ChecksumMismatch:
+                    error_str = (
+                        f"{file_to_download['name']}"
+                        " checksum does not match Oracle's checksum. "
+                        "Please remove it manually and download it "
+                        "again."
+                    )
+                    logging.error(error_str)
+        else:
             pathlib.Path(dldir).mkdir(parents=True, exist_ok=True)
-            logging.debug("Downloading file %s", file_to_download["url"])
-            logging.debug("              to %s", dldir)
-            try:
-                bytes_downloaded += self.__download_link(
-                    file_to_download["url"],
-                    file_to_download["sha"],
-                    dldir,
-                    progress_function,
-                    dry_run_mode,
-                )
-            except ChecksumMismatch:
-                error_str = (
-                    f"{file_to_download['name']}"
-                    " checksum does not match Oracle's checksum. "
-                    "Please remove it manually and download it "
-                    "again."
-                )
-                logging.error(error_str)
+            bytes_downloaded = self.__run_download_tasks(
+                tasks, progress_function, dry_run_mode
+            )
         return bytes_downloaded
 
     def __build_list_download_links(self, patch_number):
@@ -596,6 +685,362 @@ class OraclePatchDownloader:
             for link in links:
                 self.__download_links.append(link["href"])
 
+    def __report_progress(
+        self, progress_function, file_name, file_size, total_downloaded
+    ):
+        """Thread-safe wrapper around the user progress callback.
+
+        Must only be called when the progress lock is NOT held
+        (it acquires the lock itself).
+        """
+        if progress_function:
+            with self.__progress_lock:
+                progress_function(file_name, file_size, total_downloaded)
+
+    def __segments_per_file(self) -> int:
+        """Number of Range segments used for large files."""
+        if self.max_workers <= 1:
+            return 1
+        return min(self.max_workers, _MAX_SEGMENTS_PER_FILE)
+
+    def __run_download_tasks(
+        self, tasks, progress_function, dry_run_mode
+    ) -> int:
+        """Downloads files in parallel using a thread pool.
+
+        Args:
+            tasks (list): tuples of
+                (url, oracle_checksum, target_dir, known_size,
+                display_name). A checksum of None is fetched from Oracle
+                inside the task. known_size of 0 means unknown.
+            progress_function: passed through to each download.
+            dry_run_mode: passed through to each download.
+
+        Returns:
+            int: Total downloaded in bytes. Failed files contribute 0;
+            errors are logged per file without aborting the rest.
+        """
+        total_downloaded_bytes = 0
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=self.max_workers
+        ) as executor:
+            futures = [
+                executor.submit(
+                    self.__download_task,
+                    url,
+                    oracle_checksum,
+                    task_target_dir,
+                    progress_function,
+                    dry_run_mode,
+                    known_size,
+                    display_name,
+                )
+                for (
+                    url,
+                    oracle_checksum,
+                    task_target_dir,
+                    known_size,
+                    display_name,
+                ) in tasks
+            ]
+            for future in concurrent.futures.as_completed(futures):
+                total_downloaded_bytes += future.result()
+        return total_downloaded_bytes
+
+    def __download_task(
+        self,
+        url,
+        oracle_checksum,
+        target_dir,
+        progress_function,
+        dry_run_mode,
+        known_size=0,
+        display_name=None,
+    ) -> int:
+        """Downloads a single file, logging (not raising) per-file errors.
+
+        Isolates failures so one bad file does not abort a parallel batch.
+        Per-chunk progress is suppressed here (parallel workers would
+        garble each other's lines); one completion line is logged per
+        file instead. Use --jobs 1 for the live per-file progress display.
+        The progress_function argument is kept for signature compatibility
+        and currently unused.
+        """
+        label = display_name or url
+        try:
+            if oracle_checksum is None:
+                oracle_checksum = self.__obtain_sha256_checksum_oracle(url)
+            downloaded = self.__download_link(
+                url,
+                oracle_checksum,
+                target_dir,
+                None,
+                dry_run_mode,
+                self.__segments_per_file(),
+                known_size,
+            )
+            if not dry_run_mode:
+                logging.info(
+                    "Downloaded %s (%.2f MB)",
+                    label,
+                    downloaded / 1024 / 1024,
+                )
+            return downloaded
+        except ChecksumMismatch:
+            logging.error(
+                "%s checksum does not match Oracle's checksum. "
+                "Please remove it manually and download it again.",
+                label,
+            )
+        except Exception as excep:
+            # One bad file must not kill the batch (e.g. transient
+            # network errors, malformed catalog entries).
+            logging.error("Failed to download %s: %s", label, excep)
+        return 0
+
+    @staticmethod
+    def __parse_total_from_content_range(content_range) -> int:
+        """Parses the total size from a Content-Range header value."""
+        if not content_range:
+            return 0
+        match = re.search(r"bytes\s+\d+-\d+/(\d+)", content_range)
+        if not match:
+            return 0
+        return int(match.group(1))
+
+    @staticmethod
+    def __split_ranges(total_size, num_segments) -> list:
+        """Splits total_size bytes into num_segments (start, end) ranges."""
+        base, remainder = divmod(total_size, num_segments)
+        ranges = []
+        start = 0
+        for i in range(num_segments):
+            end = start + base - 1
+            if i < remainder:
+                end += 1
+            ranges.append((start, end))
+            start = end + 1
+        return ranges
+
+    def __probe_range_support(self, url) -> int:
+        """Probes whether the server honors Range requests for url.
+
+        Returns:
+            int: Total file size if the server answered 206 with a
+            parseable Content-Range, else 0 (caller falls back to a
+            single-stream download, which surfaces any real error).
+        """
+        headers = dict(_HEADERS)
+        headers["Range"] = "bytes=0-0"
+        try:
+            resp = requests.get(
+                url,
+                cookies=self.__cookie_jar,
+                headers=headers,
+                stream=True,
+                timeout=_REQUEST_TIMEOUT,
+            )
+        except requests.RequestException as excep:
+            logging.debug("Range probe for %s failed: %s", url, excep)
+            return 0
+        try:
+            if resp.status_code == HTTPStatus.PARTIAL_CONTENT:
+                total = self.__parse_total_from_content_range(
+                    resp.headers.get("Content-Range")
+                )
+                logging.debug(
+                    "Range probe for %s: 206, Content-Range=%r, total=%d",
+                    url,
+                    resp.headers.get("Content-Range"),
+                    total,
+                )
+                return total
+            logging.debug(
+                "Range probe for %s: status %s, no Range support",
+                url,
+                resp.status_code,
+            )
+        finally:
+            resp.close()
+        return 0
+
+    def __download_range(
+        self,
+        url,
+        start,
+        end,
+        part_path,
+        state,
+        file_name,
+        file_size,
+        progress_function,
+    ):
+        """Downloads one Range segment into part_path at its offset.
+
+        Retries transient errors; raises _FallbackToSingleStream if the
+        server answers anything other than 206.
+        """
+        headers = dict(_HEADERS)
+        headers["Range"] = f"bytes={start}-{end}"
+        logging.debug(
+            "Segment start for %s: bytes=%d-%d", file_name, start, end
+        )
+        last_error = None
+        for _ in range(_SEGMENT_RETRIES):
+            try:
+                resp = requests.get(
+                    url,
+                    cookies=self.__cookie_jar,
+                    headers=headers,
+                    stream=True,
+                    timeout=_REQUEST_TIMEOUT,
+                )
+                if resp.status_code != HTTPStatus.PARTIAL_CONTENT:
+                    raise _FallbackToSingleStream(
+                        f"Range bytes={start}-{end} answered "
+                        f"{resp.status_code}"
+                    )
+                with open(part_path, "r+b") as part_file:
+                    part_file.seek(start)
+                    for chunk in resp.iter_content(_CHUNK_SIZE):
+                        if not chunk:
+                            continue
+                        part_file.write(chunk)
+                        with self.__progress_lock:
+                            state["done"] += len(chunk)
+                            if progress_function:
+                                progress_function(
+                                    file_name, file_size, state["done"]
+                                )
+                logging.debug(
+                    "Segment done for %s: bytes=%d-%d",
+                    file_name,
+                    start,
+                    end,
+                )
+                return
+            except _FallbackToSingleStream:
+                raise
+            except requests.RequestException as excep:
+                last_error = excep
+        raise last_error
+
+    def __download_single_stream(
+        self, url, dest_path, file_name, progress_function, response=None
+    ) -> int:
+        """Streams url to dest_path in one connection.
+
+        Args:
+            response: an in-flight streaming response to consume, or None
+                to issue a new GET.
+
+        Returns:
+            int: File size from content-length, or actual bytes written
+            when the length is unknown.
+        """
+        resp_dl = response
+        if resp_dl is None:
+            resp_dl = requests.get(
+                url,
+                cookies=self.__cookie_jar,
+                headers=_HEADERS,
+                stream=True,
+                timeout=_REQUEST_TIMEOUT,
+            )
+        file_size = resp_dl.headers.get("content-length")
+        if file_size is None:
+            file_size = 0
+        else:
+            file_size = int(file_size)
+
+        total_dl = 0
+        with open(dest_path, "wb") as dl_file:
+            for chunk in resp_dl.iter_content(_CHUNK_SIZE):
+                if not chunk:
+                    continue
+                total_dl += len(chunk)
+                dl_file.write(chunk)
+                if file_size:
+                    self.__report_progress(
+                        progress_function, file_name, file_size, total_dl
+                    )
+        return file_size or total_dl
+
+    def __verify_checksum(self, target_dir, file_name, oracle_file_checksum):
+        """Raises ChecksumMismatch if the file differs from Oracle's SHA-256."""
+        downloaded_file_checksum = self.__calculate_file_checksum(
+            target_dir, file_name
+        )
+        if (
+            oracle_file_checksum
+            and oracle_file_checksum != downloaded_file_checksum
+        ):
+            raise ChecksumMismatch
+
+    def __download_segmented(
+        self, url, file_name, total_size, target_dir, progress_function
+    ) -> int:
+        """Downloads a large file in parallel Range segments.
+
+        Falls back to a single stream if the server stops honoring Range
+        mid-download. Partial .part files are removed on transient failure;
+        on checksum mismatch the completed file is kept at its final name
+        (same policy as single-stream downloads) and ChecksumMismatch
+        is raised.
+        """
+        part_path = target_dir + os.path.sep + file_name + ".part"
+        final_path = target_dir + os.path.sep + file_name
+        num_segments = max(
+            1, min(self.__segments_per_file(), total_size)
+        )
+        logging.debug(
+            "Downloading %s in %d segments (%d bytes)",
+            file_name,
+            num_segments,
+            total_size,
+        )
+        try:
+            with open(part_path, "wb") as part_file:
+                part_file.truncate(total_size)
+            ranges = self.__split_ranges(total_size, num_segments)
+            state = {"done": 0}
+            with concurrent.futures.ThreadPoolExecutor(
+                max_workers=num_segments
+            ) as executor:
+                futures = [
+                    executor.submit(
+                        self.__download_range,
+                        url,
+                        start,
+                        end,
+                        part_path,
+                        state,
+                        file_name,
+                        total_size,
+                        progress_function,
+                    )
+                    for start, end in ranges
+                ]
+                for future in concurrent.futures.as_completed(futures):
+                    future.result()
+        except _FallbackToSingleStream as excep:
+            logging.debug(
+                "Range not honored for %s (%s); retrying single-stream",
+                file_name,
+                excep,
+            )
+            self.__download_single_stream(
+                url, part_path, file_name, progress_function
+            )
+        except Exception:
+            try:
+                pathlib.Path(part_path).unlink()
+            except OSError:
+                pass
+            raise
+        os.replace(part_path, final_path)
+        return total_size
+
     def __download_link(
         self,
         url,
@@ -603,6 +1048,8 @@ class OraclePatchDownloader:
         target_dir,
         progress_function,
         dry_run_mode=True,
+        max_segments=1,
+        known_size=0,
     ):
         """Downloads to the target_dir the file specified by the url.
 
@@ -620,12 +1067,78 @@ class OraclePatchDownloader:
                     - (int): total downloaded in bytes
             dry_run_mode: Returns the amount downloaded in bytes without
             actually downloading the files. Defaults to True.
+            max_segments (int): Upper bound on parallel Range segments for
+                large files. 1 disables segmentation. Defaults to 1.
+            known_size (int): File size known upfront (e.g. from the
+                catalog), used to skip the Range probe for small files.
+                0 means unknown. Defaults to 0.
 
         Returns:
             int: Total downloaded in bytes
         """
         file_name = self.__extract_file_name_from_url(url)
 
+        if dry_run_mode:
+            resp_dl = requests.get(
+                url,
+                cookies=self.__cookie_jar,
+                headers=_HEADERS,
+                stream=True,
+                timeout=_REQUEST_TIMEOUT,
+            )
+            try:
+                file_size = int(resp_dl.headers.get("content-length") or 0)
+            finally:
+                resp_dl.close()
+            logging.info(file_name)
+            return file_size
+
+        ranged_total = 0
+        if max_segments > 1 and (
+            known_size == 0 or known_size >= _SEGMENT_THRESHOLD
+        ):
+            ranged_total = self.__probe_range_support(url)
+        if ranged_total >= _SEGMENT_THRESHOLD:
+            logging.debug(
+                "Segmented download for %s: %d bytes in up to %d segments",
+                file_name,
+                ranged_total,
+                self.__segments_per_file(),
+            )
+            if self.__check_file_exists(
+                target_dir, file_name, ranged_total
+            ):
+                self.__report_progress(
+                    progress_function,
+                    file_name,
+                    ranged_total,
+                    ranged_total,
+                )
+            else:
+                self.__download_segmented(
+                    url,
+                    file_name,
+                    ranged_total,
+                    target_dir,
+                    progress_function,
+                )
+                self.__report_progress(
+                    progress_function,
+                    file_name,
+                    ranged_total,
+                    ranged_total,
+                )
+            self.__verify_checksum(
+                target_dir, file_name, oracle_file_checksum
+            )
+            return ranged_total
+
+        if max_segments > 1:
+            logging.debug(
+                "Single-stream download for %s (probe total %d)",
+                file_name,
+                ranged_total,
+            )
         resp_dl = requests.get(
             url,
             cookies=self.__cookie_jar,
@@ -640,33 +1153,21 @@ class OraclePatchDownloader:
         else:
             file_size = int(file_size)
 
-        if dry_run_mode:
-            logging.info(file_name)
-            return file_size
-
         if self.__check_file_exists(target_dir, file_name, file_size):
-            progress_function(file_name, file_size, file_size)
+            resp_dl.close()
+            self.__report_progress(
+                progress_function, file_name, file_size, file_size
+            )
         else:
-            total_dl = 0
-            with open(
+            file_size = self.__download_single_stream(
+                url,
                 target_dir + os.path.sep + file_name,
-                "wb",
-            ) as dl_file:
-                for chunk in resp_dl.iter_content(_CHUNK_SIZE):
-                    total_dl += len(chunk)
-                    dl_file.write(chunk)
-                    if file_size and progress_function:
-                        progress_function(file_name, file_size, total_dl)
+                file_name,
+                progress_function,
+                resp_dl,
+            )
 
-        downloaded_file_checksum = self.__calculate_file_checksum(
-            target_dir, file_name
-        )
-
-        if (
-            oracle_file_checksum
-            and oracle_file_checksum != downloaded_file_checksum
-        ):
-            raise ChecksumMismatch
+        self.__verify_checksum(target_dir, file_name, oracle_file_checksum)
 
         return file_size
 
@@ -780,6 +1281,7 @@ class OraclePatchDownloader:
                 self.target_dir,
                 None,
                 dry_run_mode=False,
+                max_segments=self.__segments_per_file(),
             )
 
         pathlib.Path(self.target_dir + os.path.sep + "em_catalog").mkdir(
