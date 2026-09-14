@@ -1,9 +1,3 @@
-beautifulsoup4
-html5lib
-requests
-urllib3
-idna
-certifi
-typing_extensions
-soupsieve
-chardet
+requests>=2.31.0
+beautifulsoup4>=4.12.3
+html5lib>=1.1

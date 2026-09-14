@@ -28,6 +28,7 @@ import csv
 import getpass
 import math
 import os
+import re
 import sys
 
 from requests import RequestException
@@ -90,6 +91,12 @@ def print_platforms(patch_dler):
             print(f"{plat_code:6} - {plat_value}")
 
 
+def _is_data_line(line):
+    """Returns True for CSV data lines, skipping blanks and comments."""
+    stripped = line.strip()
+    return bool(stripped) and not stripped.startswith("#")
+
+
 def handle_file(filehandle, patch_dler, dry_run_mode=True):
     """Download the patches listed in the passed file
     Arguments:
@@ -109,9 +116,7 @@ def handle_file(filehandle, patch_dler, dry_run_mode=True):
     bytes_downloaded = 0
 
     with filehandle as patch_list_handle:
-        patchreader = csv.reader(
-            filter(lambda row: row[0] != "#", patch_list_handle)
-        )
+        patchreader = csv.reader(filter(_is_data_line, patch_list_handle))
         for patchinfo in patchreader:
             if len(patchinfo) != 5:
                 logging.warning(
@@ -233,6 +238,16 @@ def read_cli_args():
         dest="patch_list_file",
     )
     cli_args_parser.add_argument(
+        "-c",
+        "--config",
+        type=str,
+        action="store",
+        required=False,
+        help="Path to the JSON config file. Defaults to config.json "
+        "in the script directory.",
+        dest="config_file",
+    )
+    cli_args_parser.add_argument(
         "-p",
         "--password",
         type=str,
@@ -293,19 +308,58 @@ def main(argv=None):
     )
 
     config_json = []
+    config_path = cli_args.config_file or os.path.join(
+        sys.path[0], _CONFIG_FILE
+    )
+    logging.debug("Using config file: %s", config_path)
     try:
-        with open(
-            os.path.join(sys.path[0], _CONFIG_FILE), encoding="utf-8"
-        ) as config_file:
+        with open(config_path, encoding="utf-8") as config_file:
             config_json = json.load(config_file)
     except (FileNotFoundError, json.decoder.JSONDecodeError) as excep:
-        error_str = f"Invalid config file - {str(excep)}"
+        error_str = f"Invalid config file '{config_path}' - {str(excep)}"
         logging.fatal(error_str)
         return 1
 
     if config_json is None:
         logging.fatal("Invalid config file")
         return 1
+
+    for key in ("username", "password", "platforms", "target_dir"):
+        if key not in config_json:
+            logging.fatal("Invalid config file - missing key: %s", key)
+            return 1
+    if not isinstance(config_json["platforms"], list) or not all(
+        isinstance(p, str) for p in config_json["platforms"]
+    ):
+        logging.fatal("Invalid config file - 'platforms' must be a list of strings")
+        return 1
+    if not isinstance(config_json["target_dir"], str) or not config_json[
+        "target_dir"
+    ].strip():
+        logging.fatal("Invalid config file - 'target_dir' must be a non-empty string")
+        return 1
+
+    if not cli_args.patch_list_file:
+        for key in ("ignored_releases", "ignored_description_words"):
+            if key not in config_json or not isinstance(
+                config_json[key], list
+            ):
+                logging.fatal(
+                    "Invalid config file - '%s' must be a list of regex strings",
+                    key,
+                )
+                return 1
+            for pattern in config_json[key]:
+                try:
+                    re.compile(pattern)
+                except re.error as excep:
+                    logging.fatal(
+                        "Invalid config file - bad regex in '%s': %s (%s)",
+                        key,
+                        pattern,
+                        excep,
+                    )
+                    return 1
 
     patch_dler = OraclePatchDownloader(
         username=get_ora_user(

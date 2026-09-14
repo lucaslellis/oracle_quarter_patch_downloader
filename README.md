@@ -38,8 +38,9 @@ Based on [getMOSPatch from Maris Elsins.](https://github.com/MarisElsins/getMOSP
   [lucas@vm01 oracle_quarter_patch_downloader]$ ./oracle_quarter_patch_downloader.py -h
   usage: oracle_quarter_patch_downloader.py [-h] [--dry-run] [--debug]
               [-f PATCH_LIST_FILE]
+              [-c CONFIG_FILE]
               [-p [ORACLE_PASSWORD]]
-              [-u ORACLE_USERNAME] [-l]
+              [-u ORACLE_USERNAME] [-l] [-r]
 
   Downloads Oracle recommended patches for the current quarter. Alternatively
   download patches specified in a csv file.
@@ -54,6 +55,9 @@ Based on [getMOSPatch from Maris Elsins.](https://github.com/MarisElsins/getMOSP
         file. See patches.csv.template for an example. If this
         is not specified, the recomended patches are
         downloaded.
+    -c CONFIG_FILE, --config CONFIG_FILE
+        Path to the JSON config file. Defaults to config.json
+        in the script directory.
     -p [ORACLE_PASSWORD], --password [ORACLE_PASSWORD]
         Oracle support password. Prompted if not specified on
         command line. Read from json config if omitted.
@@ -62,9 +66,15 @@ Based on [getMOSPatch from Maris Elsins.](https://github.com/MarisElsins/getMOSP
         config if omitted.
     -l, --list-platforms-only
         Only prints the list of platform codes and names
+    -r, --refresh-catalog
+        Forcefully download a new em_catalog.zip
 
   [lucas@vm01 oracle_quarter_patch_downloader]$
   ```
+
+* Use `-c/--config` to point at a different config file, e.g. one per
+  environment (local vs Docker). If omitted, `config.json` in the script
+  directory is used.
 
 ### Recomended Patches Mode
 
@@ -268,7 +278,20 @@ If you already have Docker in place, it's possible to run the downloader the fol
     ghcr.io/lucaslellis/oracle_quarter_patch_downloader:latest
   ```
 
-Remember to set the path on `config.json` to `/patches`.
+  Remember to set the path on `config.json` to `/patches`.
+
+  Alternatively, keep a separate config for Docker (e.g. `config.docker.json`
+  with `target_dir` set to `/patches`) and select it with `-c/--config`
+  (extra arguments after the image name are passed to the downloader):
+
+  ```bash
+  sudo docker run -it --rm                                             \
+    -u "$(id -u):$(id -g)"                                             \
+    -v <path of where the patches will be downloaded>:/patches         \
+    -v <path to config file>/config.docker.json:/app/config.docker.json \
+    ghcr.io/lucaslellis/oracle_quarter_patch_downloader:latest         \
+    --config /app/config.docker.json
+  ```
 
 ## References
 

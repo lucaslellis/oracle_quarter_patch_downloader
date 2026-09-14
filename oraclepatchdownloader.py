@@ -423,7 +423,10 @@ class OraclePatchDownloader:
                 break
                 
             else:
-                logging.fatal(f"Unexpected HTTP status code from login: {status_code}")
+                self.__cookie_jar = None
+                raise OracleSupportError(
+                    f"Unexpected HTTP status code from login: {status_code}"
+                )
 
         if login_response.status_code == HTTPStatus.UNAUTHORIZED:
             return 1
@@ -766,8 +769,6 @@ class OraclePatchDownloader:
         em_catalog.
 
         """
-        print("***** CALLING __download_em_catalog")
-
         total_downloaded_bytes = 0
         local_file_path = self.target_dir + os.path.sep + "em_catalog.zip"
         local_directory_path = self.target_dir + os.path.sep + "em_catalog"
