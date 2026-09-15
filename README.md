@@ -86,11 +86,13 @@ Based on [getMOSPatch from Maris Elsins.](https://github.com/MarisElsins/getMOSP
   `updates.oracle.com` honors them, otherwise they download single-stream.
   Use `--jobs 1` for fully sequential downloads. In parallel mode a failed
   file is logged without aborting the remaining downloads.
-* Progress display depends on the mode: `--jobs 1` shows the live
-  per-file percentage; with parallel downloads each finished file logs one
-  `Downloaded <name> (<MB> MB)` line instead (per-chunk updates from
-  concurrent files would garble each other). Run with `--debug` to see
-  Range-probe results and per-segment activity.
+* Progress display: one live `tqdm` bar per concurrent file (up to the
+  `-j/--jobs` count) in both sequential and parallel modes; each finished
+  file additionally logs one `Downloaded <name> (<MB> MB)` line. Bars are
+  auto-disabled when stdout is not a TTY (Docker logs, redirects) or when
+  `NO_PROGRESS` is set / `--no-progress` is passed, leaving just the log
+  lines. Run with `--debug` to see Range-probe results and per-segment
+  activity.
 
 ### Recomended Patches Mode
 

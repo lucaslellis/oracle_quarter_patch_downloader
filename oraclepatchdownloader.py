@@ -249,6 +249,10 @@ class OraclePatchDownloader:
                         + os.path.sep
                         + self.__extract_file_name_from_url(dl_link)
                     )
+                    self.__close_progress(
+                        progress_function,
+                        self.__extract_file_name_from_url(dl_link),
+                    )
                     error_str = (
                         f"{local_filename}"
                         " checksum does not match Oracle's checksum. "
@@ -381,6 +385,11 @@ class OraclePatchDownloader:
                         dry_run_mode,
                     )
                 except ChecksumMismatch:
+                    self.__close_progress(progress_function, label)
+                    self.__close_progress(
+                        progress_function,
+                        self.__extract_file_name_from_url(url),
+                    )
                     error_str = (
                         f"{label}"
                         " checksum does not match Oracle's checksum. "
@@ -642,6 +651,15 @@ class OraclePatchDownloader:
                         dry_run_mode,
                     )
                 except ChecksumMismatch:
+                    self.__close_progress(
+                        progress_function, file_to_download.get("name")
+                    )
+                    self.__close_progress(
+                        progress_function,
+                        self.__extract_file_name_from_url(
+                            file_to_download["url"]
+                        ),
+                    )
                     error_str = (
                         f"{file_to_download['name']}"
                         " checksum does not match Oracle's checksum. "
@@ -697,6 +715,30 @@ class OraclePatchDownloader:
             with self.__progress_lock:
                 progress_function(file_name, file_size, total_downloaded)
 
+    @staticmethod
+    def __close_progress(progress_function, file_name):
+        """Closes the progress bar for file_name after a failure.
+
+        No-op for plain-function callbacks (e.g. print_progress_function)
+        that expose no close hook.
+        """
+        close_fn = getattr(progress_function, "close_file", None)
+        if callable(close_fn):
+            try:
+                close_fn(file_name)
+            except Exception:
+                pass
+
+    @staticmethod
+    def __close_all_progress(progress_function):
+        """Closes all progress bars (end of a batch)."""
+        close_fn = getattr(progress_function, "close_all", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception:
+                pass
+
     def __segments_per_file(self) -> int:
         """Number of Range segments used for large files."""
         if self.max_workers <= 1:
@@ -721,30 +763,33 @@ class OraclePatchDownloader:
             errors are logged per file without aborting the rest.
         """
         total_downloaded_bytes = 0
-        with concurrent.futures.ThreadPoolExecutor(
-            max_workers=self.max_workers
-        ) as executor:
-            futures = [
-                executor.submit(
-                    self.__download_task,
-                    url,
-                    oracle_checksum,
-                    task_target_dir,
-                    progress_function,
-                    dry_run_mode,
-                    known_size,
-                    display_name,
-                )
-                for (
-                    url,
-                    oracle_checksum,
-                    task_target_dir,
-                    known_size,
-                    display_name,
-                ) in tasks
-            ]
-            for future in concurrent.futures.as_completed(futures):
-                total_downloaded_bytes += future.result()
+        try:
+            with concurrent.futures.ThreadPoolExecutor(
+                max_workers=self.max_workers
+            ) as executor:
+                futures = [
+                    executor.submit(
+                        self.__download_task,
+                        url,
+                        oracle_checksum,
+                        task_target_dir,
+                        progress_function,
+                        dry_run_mode,
+                        known_size,
+                        display_name,
+                    )
+                    for (
+                        url,
+                        oracle_checksum,
+                        task_target_dir,
+                        known_size,
+                        display_name,
+                    ) in tasks
+                ]
+                for future in concurrent.futures.as_completed(futures):
+                    total_downloaded_bytes += future.result()
+        finally:
+            self.__close_all_progress(progress_function)
         return total_downloaded_bytes
 
     def __download_task(
@@ -760,11 +805,9 @@ class OraclePatchDownloader:
         """Downloads a single file, logging (not raising) per-file errors.
 
         Isolates failures so one bad file does not abort a parallel batch.
-        Per-chunk progress is suppressed here (parallel workers would
-        garble each other's lines); one completion line is logged per
-        file instead. Use --jobs 1 for the live per-file progress display.
-        The progress_function argument is kept for signature compatibility
-        and currently unused.
+        Per-chunk progress is forwarded to progress_function, which must
+        be thread-safe (e.g. TqdmProgressManager); one completion line is
+        additionally logged per file.
         """
         label = display_name or url
         try:
@@ -774,7 +817,7 @@ class OraclePatchDownloader:
                 url,
                 oracle_checksum,
                 target_dir,
-                None,
+                progress_function,
                 dry_run_mode,
                 self.__segments_per_file(),
                 known_size,
@@ -787,6 +830,10 @@ class OraclePatchDownloader:
                 )
             return downloaded
         except ChecksumMismatch:
+            self.__close_progress(
+                progress_function,
+                self.__extract_file_name_from_url(url),
+            )
             logging.error(
                 "%s checksum does not match Oracle's checksum. "
                 "Please remove it manually and download it again.",
@@ -795,6 +842,10 @@ class OraclePatchDownloader:
         except Exception as excep:
             # One bad file must not kill the batch (e.g. transient
             # network errors, malformed catalog entries).
+            self.__close_progress(
+                progress_function,
+                self.__extract_file_name_from_url(url),
+            )
             logging.error("Failed to download %s: %s", label, excep)
         return 0
 
@@ -953,6 +1004,7 @@ class OraclePatchDownloader:
         else:
             file_size = int(file_size)
 
+        self.__report_progress(progress_function, file_name, file_size, 0)
         total_dl = 0
         with open(dest_path, "wb") as dl_file:
             for chunk in resp_dl.iter_content(_CHUNK_SIZE):
@@ -964,6 +1016,14 @@ class OraclePatchDownloader:
                     self.__report_progress(
                         progress_function, file_name, file_size, total_dl
                     )
+                else:
+                    self.__report_progress(
+                        progress_function, file_name, 0, total_dl
+                    )
+        if not file_size:
+            self.__report_progress(
+                progress_function, file_name, total_dl, total_dl
+            )
         return file_size or total_dl
 
     def __verify_checksum(self, target_dir, file_name, oracle_file_checksum):
@@ -1002,6 +1062,9 @@ class OraclePatchDownloader:
         try:
             with open(part_path, "wb") as part_file:
                 part_file.truncate(total_size)
+            self.__report_progress(
+                progress_function, file_name, total_size, 0
+            )
             ranges = self.__split_ranges(total_size, num_segments)
             state = {"done": 0}
             with concurrent.futures.ThreadPoolExecutor(
