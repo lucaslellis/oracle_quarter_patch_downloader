@@ -243,39 +243,43 @@ class OraclePatchDownloader:
                 None,
                 dest_dir,
                 0,
-                dest_dir
-                + os.path.sep
-                + self.__extract_file_name_from_url(dl_link),
+                self.__extract_file_name_from_url(dl_link),
             )
             for dl_link in self.__download_links
         ]
 
         total_downloaded_bytes = 0
         if self.max_workers <= 1:
-            for dl_link, _, task_dir, _, _ in tasks:
+            for dl_link, _, task_dir, _, label in tasks:
                 try:
                     oracle_checksum = (
                         self.__obtain_sha256_checksum_oracle(dl_link)
                     )
-                    total_downloaded_bytes += self.__download_link(
+                    downloaded = self.__download_link(
                         dl_link,
                         oracle_checksum,
                         task_dir,
                         progress_function,
                         dry_run_mode,
+                        self.__segments_per_file(),
+                        0,
+                        label,
                     )
+                    total_downloaded_bytes += downloaded
+                    if not dry_run_mode:
+                        logging.info(
+                            "Downloaded %s (%.2f MB)",
+                            label,
+                            downloaded / 1024 / 1024,
+                        )
                 except ChecksumMismatch:
-                    local_filename = (
-                        task_dir
-                        + os.path.sep
-                        + self.__extract_file_name_from_url(dl_link)
-                    )
+                    file_name = self.__extract_file_name_from_url(dl_link)
                     self.__close_progress(
                         progress_function,
-                        self.__extract_file_name_from_url(dl_link),
+                        file_name,
                     )
                     error_str = (
-                        f"{local_filename}"
+                        f"{file_name}"
                         " checksum does not match Oracle's checksum. "
                         "Please remove it manually and download it again."
                     )
@@ -401,13 +405,18 @@ class OraclePatchDownloader:
                             )
                             continue
                         total_downloaded_bytes += file_size
+                        display_name = (
+                            f"{patch.description} - {file.name}"
+                            if (patch.description or "").strip()
+                            else file.name
+                        )
                         tasks.append(
                             (
                                 file.download_url,
                                 file.sha256sum,
                                 patch_dest_path,
                                 file_size,
-                                file.name,
+                                display_name,
                             )
                         )
 
@@ -416,13 +425,22 @@ class OraclePatchDownloader:
         if self.max_workers <= 1:
             for url, checksum, task_dir, _, label in tasks:
                 try:
-                    self.__download_link(
+                    downloaded = self.__download_link(
                         url,
                         checksum,
                         task_dir,
                         progress_function,
                         dry_run_mode,
+                        self.__segments_per_file(),
+                        0,
+                        label,
                     )
+                    if not dry_run_mode:
+                        logging.info(
+                            "Downloaded %s (%.2f MB)",
+                            label,
+                            downloaded / 1024 / 1024,
+                        )
                 except ChecksumMismatch:
                     self.__close_progress(progress_function, label)
                     self.__close_progress(
@@ -654,9 +672,16 @@ class OraclePatchDownloader:
         subdir,
         progress_function=None,
         dry_run_mode=True,
+        patch_description=None,
     ):
         """Download files for a given patch number and numeric platform
         code.
+
+        Args:
+            patch_description (str): Human-readable description (e.g. the
+                CSV text column) prepended to per-file log lines as
+                "<description> - <filename>". Defaults to None, which
+                logs the bare file name.
 
         Returns:
            int: Bytes downloaded.
@@ -664,13 +689,19 @@ class OraclePatchDownloader:
         dldir = os.path.join(self.target_dir, subdir)
         bytes_downloaded = 0
         files_to_download = self.get_patch_info(patch_number, platform)
+        description_prefix = (patch_description or "").strip()
         tasks = [
             (
                 file_to_download["url"],
                 file_to_download.get("sha"),
                 dldir,
                 0,
-                file_to_download.get("name"),
+                (
+                    f"{description_prefix} - "
+                    f"{file_to_download.get('name')}"
+                    if description_prefix
+                    else file_to_download.get("name")
+                ),
             )
             for file_to_download in files_to_download
         ]
@@ -681,14 +712,30 @@ class OraclePatchDownloader:
                     "Downloading file %s", file_to_download["url"]
                 )
                 logging.debug("              to %s", dldir)
+                label = (
+                    f"{description_prefix} - "
+                    f"{file_to_download.get('name')}"
+                    if description_prefix
+                    else file_to_download.get("name")
+                )
                 try:
-                    bytes_downloaded += self.__download_link(
+                    downloaded = self.__download_link(
                         file_to_download["url"],
                         file_to_download["sha"],
                         dldir,
                         progress_function,
                         dry_run_mode,
+                        self.__segments_per_file(),
+                        0,
+                        label,
                     )
+                    bytes_downloaded += downloaded
+                    if not dry_run_mode:
+                        logging.info(
+                            "Downloaded %s (%.2f MB)",
+                            label,
+                            downloaded / 1024 / 1024,
+                        )
                 except ChecksumMismatch:
                     self.__close_progress(
                         progress_function, file_to_download.get("name")
@@ -700,7 +747,7 @@ class OraclePatchDownloader:
                         ),
                     )
                     error_str = (
-                        f"{file_to_download['name']}"
+                        f"{label}"
                         " checksum does not match Oracle's checksum. "
                         "Please remove it manually and download it "
                         "again."
@@ -860,6 +907,7 @@ class OraclePatchDownloader:
                 dry_run_mode,
                 self.__segments_per_file(),
                 known_size,
+                label,
             )
             if not dry_run_mode:
                 logging.info(
@@ -1152,6 +1200,7 @@ class OraclePatchDownloader:
         dry_run_mode=True,
         max_segments=1,
         known_size=0,
+        display_name=None,
     ):
         """Downloads to the target_dir the file specified by the url.
 
@@ -1174,6 +1223,9 @@ class OraclePatchDownloader:
             known_size (int): File size known upfront (e.g. from the
                 catalog), used to skip the Range probe for small files.
                 0 means unknown. Defaults to 0.
+            display_name (str): Human-readable label for log lines
+                (e.g. "<description> - <filename>"). Defaults to None,
+                which logs the bare file name.
 
         Returns:
             int: Total downloaded in bytes
@@ -1192,7 +1244,7 @@ class OraclePatchDownloader:
                 file_size = int(resp_dl.headers.get("content-length") or 0)
             finally:
                 resp_dl.close()
-            logging.info(file_name)
+            logging.info(display_name or file_name)
             return file_size
 
         ranged_total = 0

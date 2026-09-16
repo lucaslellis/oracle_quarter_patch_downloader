@@ -208,7 +208,8 @@ def handle_file(
         up in the patchinfo array as:
         0 - Patch number
         1 - CPU | version (Ignored)
-        2 - Description (Ignored)
+        2 - Description (prepended to per-file log lines as
+            "<description> - <filename>")
         3 - Group (Download subdirectory)
         4 - Platform. Needs to be as per the output of -l
     """
@@ -255,6 +256,7 @@ def handle_file(
                 patchinfo[3],
                 progress_function or print_progress_function,
                 dry_run_mode,
+                patchinfo[2].strip() or None,
             )
             if patchsz == 0:
                 logging.warning('No data downloaded for patch %s platform %s.',
