@@ -56,6 +56,27 @@ _MAX_SEGMENTS_PER_FILE = 4
 # How many times a failed Range segment is retried before the file errors out.
 _SEGMENT_RETRIES = 3
 
+# RELEASE component names covered by recommended-patches mode. Any other
+# patch (WebLogic, Java, Tuxedo, ...) can still be downloaded via CSV
+# list mode (-f patches.csv).
+_DB_FAMILY_RELEASE_NAMES = frozenset(
+    {
+        "Oracle Database",
+        "RAC One Node",
+        "Oracle Clusterware",
+        "Oracle Real Application Clusters",
+        "Oracle Database Client",
+        "Oracle Database Vault",
+        "Advanced Networking Option",
+        "Advanced Security",
+        "Partitioning",
+        "OLAP",
+        "Label Security",
+        "Connection Manager",
+        "Oracle Exadata Storage Server",
+    }
+)
+
 
 class _FallbackToSingleStream(Exception):
     """Raised when the server ignores Range; the file is retried single-stream."""
@@ -302,12 +323,22 @@ class OraclePatchDownloader:
             reco_patch_comp_id,
             reco_patch_plat,
         ) in self.__recommended_db_patches:
-            normalized_plat_dir_name = self.__normalize_directory_name(
-                self.__all_platforms[reco_patch_plat]
+            platform_name = self.__all_platforms.get(reco_patch_plat)
+            component = self.__db_release_components.get(
+                reco_patch_comp_id
             )
-            version = self.__db_release_components[reco_patch_comp_id][
-                "version"
-            ]
+            if platform_name is None or component is None:
+                logging.warning(
+                    "Skipping recommendation with unknown "
+                    "component/platform: cid=%r plat=%r",
+                    reco_patch_comp_id,
+                    reco_patch_plat,
+                )
+                continue
+            normalized_plat_dir_name = self.__normalize_directory_name(
+                platform_name
+            )
+            version = component["version"]
             if self.__is_expression_ignored(ignored_releases, version):
                 continue
 
@@ -329,13 +360,21 @@ class OraclePatchDownloader:
                 for patch_uid in self.__recommended_db_patches[
                     (reco_patch_comp_id, reco_patch_plat)
                 ]:
+                    patch = self.__all_db_patches.get(patch_uid)
+                    if patch is None:
+                        logging.warning(
+                            "Skipping unknown recommended patch uid=%r",
+                            patch_uid,
+                        )
+                        continue
                     if self.__is_expression_ignored(
                         ignored_description_words,
-                        self.__all_db_patches[patch_uid].description,
+                        patch.description or "",
                     ):
                         continue
-                    patch = self.__all_db_patches[patch_uid]
-                    if patch.access_level.upper() == "PASSWORD PROTECTED":
+                    if (patch.access_level or "").upper() == (
+                        "PASSWORD PROTECTED"
+                    ):
                         error_str = (
                             f'Patch "{patch.number} - {patch.description}"'
                             " is password-protected. Download it manually"
@@ -1357,8 +1396,12 @@ class OraclePatchDownloader:
         return total_downloaded_bytes
 
     def __build_dict_database_release_components(self):
-        """Builds a dict of all database release components from the
+        """Builds a dict of all DB-family release components from the
         em_catalog/components.xml file.
+
+        Only RELEASE components whose name is in
+        _DB_FAMILY_RELEASE_NAMES are kept. All other products must be
+        downloaded via CSV list mode (-f patches.csv).
 
         Format:
             db_releases = {
@@ -1386,11 +1429,7 @@ class OraclePatchDownloader:
             "./components/ctype[@name='RELEASE']/component"
         ):
             component_name = component.find("name").text
-            if component_name in [
-                "Oracle Database",
-                "RAC One Node",
-                "Oracle Clusterware",
-            ]:
+            if component_name in _DB_FAMILY_RELEASE_NAMES:
                 lifecycle_tag = component.find("lifecycle")
                 eol_extended = None
                 eol_premium = None
@@ -1465,35 +1504,87 @@ class OraclePatchDownloader:
             and path_counter["patches"] > 0
             and elem.tag == "patch"
         ):
+            patch_uid = elem.get("uid")
             access_level_tag = elem.find("access")
-            if access_level_tag is not None:
-                access_level = access_level_tag.text
-            platform_id = elem.find("platform").get("id")
-            if platform_id in self.__all_platforms:
+            access_level = (
+                access_level_tag.text
+                if access_level_tag is not None
+                else ""
+            )
+            platform_tag = elem.find("platform")
+            platform_id = (
+                platform_tag.get("id")
+                if platform_tag is not None
+                else None
+            )
+            name_tag = elem.find("name")
+            bug_tag = elem.find("bug")
+            abstract_tag = (
+                bug_tag.find("abstract") if bug_tag is not None else None
+            )
+            release_tag = elem.find("release")
+            if (
+                patch_uid is None
+                or platform_id is None
+                or name_tag is None
+                or name_tag.text is None
+                or abstract_tag is None
+                or abstract_tag.text is None
+                or release_tag is None
+                or release_tag.get("name") is None
+            ):
+                logging.warning(
+                    "Skipping patch with missing metadata: uid=%r",
+                    patch_uid,
+                )
+            elif platform_id in self.__all_platforms:
                 patch_files = []
                 for file in elem.iterfind("./files/file"):
                     download_url_tag = file.find("download_url")
+                    digest_tag = file.find("./digest[@type='SHA-256']")
+                    name_file_tag = file.find("name")
+                    size_tag = file.find("size")
+                    if (
+                        download_url_tag is None
+                        or download_url_tag.text is None
+                        or digest_tag is None
+                        or digest_tag.text is None
+                        or name_file_tag is None
+                        or name_file_tag.text is None
+                        or size_tag is None
+                        or size_tag.text is None
+                    ):
+                        logging.warning(
+                            "Skipping file with missing metadata "
+                            "in patch uid=%r",
+                            patch_uid,
+                        )
+                        continue
                     patch_files.append(
                         OraclePatchFile(
-                            download_url_tag.get("host")
+                            (download_url_tag.get("host") or "")
                             + download_url_tag.text,
-                            sha256sum=file.find(
-                                "./digest[@type='SHA-256']"
-                            ).text,
-                            name=file.find("name").text,
-                            size=file.find("size").text,
+                            sha256sum=digest_tag.text,
+                            name=name_file_tag.text,
+                            size=size_tag.text,
                         )
                     )
 
-                self.__all_db_patches[elem.get("uid")] = OraclePatch(
-                    uid=elem.get("uid"),
-                    number=elem.find("name").text,
-                    description=elem.find("bug").find("abstract").text,
-                    platform_code=platform_id,
-                    release_name=elem.find("release").get("name"),
-                    access_level=access_level,
-                    files=patch_files,
-                )
+                if not patch_files:
+                    logging.warning(
+                        "Skipping patch with no valid files: uid=%r",
+                        patch_uid,
+                    )
+                else:
+                    self.__all_db_patches[patch_uid] = OraclePatch(
+                        uid=patch_uid,
+                        number=name_tag.text,
+                        description=abstract_tag.text,
+                        platform_code=platform_id,
+                        release_name=release_tag.get("name"),
+                        access_level=access_level,
+                        files=patch_files,
+                    )
 
             elem.clear()
 
@@ -1526,6 +1617,12 @@ class OraclePatchDownloader:
             if elem.get("cid") in self.__db_release_components:
                 component_id = elem.get("cid")
                 for platform in elem:
+                    # release also contains em_target_tag: only platforms
+                    # carry recommendations. group parent_cid/child_cid,
+                    # isMandatory, em_target_tag and system_* sections are
+                    # intentionally ignored (DB-family download-all policy).
+                    if platform.tag != "platform":
+                        continue
                     platform_id = platform.get("id")
                     if platform_id in self.__all_platforms:
                         if (
@@ -1536,9 +1633,14 @@ class OraclePatchDownloader:
                                 (component_id, platform_id)
                             ] = set()
                         for patch in platform:
+                            if patch.tag != "patch":
+                                continue
+                            patch_uid = patch.get("uid")
+                            if patch_uid is None:
+                                continue
                             recommended_patches[
                                 (component_id, platform_id)
-                            ].add(patch.get("uid"))
+                            ].add(patch_uid)
             elem.clear()
 
         if evt == "end" and elem.tag == "standalone_recommendations":
@@ -1570,6 +1672,10 @@ class OraclePatchDownloader:
             if elem.get("cid") in self.__db_release_components:
                 component_id = elem.get("cid")
                 for platform in elem:
+                    # See standalone handler: only platform children hold
+                    # recommendations; other axes are intentionally ignored.
+                    if platform.tag != "platform":
+                        continue
                     platform_id = platform.get("id")
                     if platform_id in self.__all_platforms:
                         if (
@@ -1580,9 +1686,14 @@ class OraclePatchDownloader:
                                 (component_id, platform_id)
                             ] = set()
                         for patch in platform:
+                            if patch.tag != "patch":
+                                continue
+                            patch_uid = patch.get("uid")
+                            if patch_uid is None:
+                                continue
                             recommended_patches[
                                 (component_id, platform_id)
-                            ].add(patch.get("uid"))
+                            ].add(patch_uid)
             elem.clear()
 
         if evt == "end" and elem.tag == "components_recommendations":

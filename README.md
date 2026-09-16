@@ -96,6 +96,15 @@ Based on [getMOSPatch from Maris Elsins.](https://github.com/MarisElsins/getMOSP
 
 ### Recomended Patches Mode
 
+* Recommended-patches mode only covers DB-family `RELEASE` components
+  (`Oracle Database`, `RAC One Node`, `Oracle Clusterware`,
+  `Oracle Real Application Clusters`, `Oracle Database Client`,
+  `Oracle Database Vault`, `Advanced Networking Option`,
+  `Advanced Security`, `Partitioning`, `OLAP`, `Label Security`,
+  `Connection Manager`, `Oracle Exadata Storage Server`).
+  Any other patch (e.g. WebLogic, Java, Tuxedo) can still be downloaded
+  via CSV list mode (`-f patches.csv`, see below).
+
 * List the platforms available and choose which ones should have the patches downloaded by filling the `platforms`
   section on `config.json`
 
@@ -269,7 +278,8 @@ Based on [getMOSPatch from Maris Elsins.](https://github.com/MarisElsins/getMOSP
 
 ### Patch List Mode
 
-Not all applications have patches listed in the recommeded list, so they will
+Not all applications have patches listed in the recommeded list (recommended
+mode is limited to the DB-family components listed above), so they will
 need to be downloaded seperately. To enable this, it is possible to specify a
 list of patches and platforms and download the relevant patch zip files. Use
 [patches.csv.template](patches.csv.template) as a guide to create (e.g.)
