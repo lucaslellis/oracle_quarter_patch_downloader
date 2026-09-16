@@ -104,6 +104,7 @@ class TqdmProgressManager:
         self.disabled = disable
         self._lock = threading.Lock()
         self._bars = {}
+        self._closed = False
         self._free_positions = list(
             range(max(1, max_positions or 1))
         )
@@ -117,6 +118,8 @@ class TqdmProgressManager:
         with self._lock:
             bar = self._bars.get(file_name)
             if bar is None:
+                if self._closed:
+                    return  # straggler update after close_all: no zombie bar
                 if file_size and total_downloaded >= file_size:
                     return  # already complete / skipped file: no flash
                 position = (
@@ -154,8 +157,20 @@ class TqdmProgressManager:
         if self.disabled:
             return
         with self._lock:
+            self._closed = True
             for name in list(self._bars):
                 self._close_locked(name)
+
+    def reset(self):
+        """Reopens the display for a new download batch.
+
+        Called by the library at the start of each batch; straggler
+        updates from an aborted batch are dropped until then.
+        """
+        if self.disabled:
+            return
+        with self._lock:
+            self._closed = False
 
     def _close_locked(self, file_name):
         bar = self._bars.pop(file_name, None)
@@ -518,6 +533,10 @@ def main(argv=None):
         )
         logging.fatal(error_str)
         return 1
+    except KeyboardInterrupt:
+        print("", flush=True)
+        logging.warning("Interrupted by user")
+        return 130
 
     if cli_args.list_platforms_only:
         print_platforms(patch_dler)
@@ -562,6 +581,10 @@ def main(argv=None):
                     dry_run_mode=cli_args.dry_run_mode,
                 )
             )
+    except KeyboardInterrupt:
+        print("", flush=True)
+        logging.warning("Interrupted by user")
+        return 130
     finally:
         progress.close_all()
 

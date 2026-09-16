@@ -26,6 +26,7 @@ import re
 import shutil
 import threading
 import time
+import weakref
 import xml.etree
 import zipfile
 from http import HTTPStatus
@@ -80,6 +81,125 @@ _DB_FAMILY_RELEASE_NAMES = frozenset(
 
 class _FallbackToSingleStream(Exception):
     """Raised when the server ignores Range; the file is retried single-stream."""
+
+
+class _DownloadCancelled(BaseException):
+    """Raised in worker threads when the user aborts (Ctrl-C).
+
+    BaseException (not Exception) so per-file error handlers and the
+    .part-cleanup handler let it through; partial files are kept for
+    resume on the next run.
+    """
+
+
+# Live pool registry: the interpreter exit hook joins every thread in
+# _threads_queues (daemon or not), so an aborted run would keep
+# downloading during shutdown. Abandoning a pool removes its threads
+# from that join list before shutting down without waiting.
+_LIVE_POOLS = set()
+_LIVE_POOLS_LOCK = threading.Lock()
+
+
+def _register_pool(executor):
+    """Tracks a pool for abort-time abandonment. No-op if internals
+    are unavailable."""
+    if not _HAS_POOL_PRIVATES:
+        return
+    with _LIVE_POOLS_LOCK:
+        _LIVE_POOLS.add(executor)
+
+
+def _deregister_pool(executor):
+    """Stops tracking a cleanly shut down pool."""
+    if not _HAS_POOL_PRIVATES:
+        return
+    with _LIVE_POOLS_LOCK:
+        _LIVE_POOLS.discard(executor)
+
+
+def _abandon_pool(executor):
+    """Detaches a pool's threads from interpreter-exit joining and
+    shuts it down without waiting. Best effort only."""
+    if _HAS_POOL_PRIVATES:
+        try:
+            for worker_thread in list(executor._threads):
+                try:
+                    _pool_threads_queues.pop(worker_thread, None)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    try:
+        executor.shutdown(wait=False)
+    except Exception:
+        pass
+
+
+def _abandon_all_pools():
+    """Abandons every tracked pool (outer file pool and any in-flight
+    inner Range-segment pools)."""
+    with _LIVE_POOLS_LOCK:
+        pools = list(_LIVE_POOLS)
+        _LIVE_POOLS.clear()
+    for pool in pools:
+        _abandon_pool(pool)
+
+
+try:
+    from concurrent.futures.thread import _worker as _pool_worker
+    from concurrent.futures.thread import (
+        _threads_queues as _pool_threads_queues,
+    )
+    _HAS_POOL_PRIVATES = True
+except ImportError:  # pragma: no cover - future interpreter internals
+    _HAS_POOL_PRIVATES = False
+
+
+class _DaemonThreadPoolExecutor(concurrent.futures.ThreadPoolExecutor):
+    """ThreadPoolExecutor with daemon worker threads.
+
+    Standard pool threads are non-daemon, so a Ctrl-C while workers are
+    blocked in requests I/O cannot exit: the interpreter waits for every
+    worker even after the main thread is interrupted, forcing extra key
+    presses. Daemon workers let a single interrupt abort promptly;
+    partial downloads resume on the next run via the existing
+    size/checksum logic. Falls back to a regular pool if interpreter
+    internals are unavailable.
+    """
+
+    def _adjust_thread_count(self):
+        if not _HAS_POOL_PRIVATES:
+            super()._adjust_thread_count()
+            return
+        if self._idle_semaphore.acquire(timeout=0):
+            return
+
+        def weakref_cb(_, q=self._work_queue):
+            q.put(None)
+
+        num_threads = len(self._threads)
+        if num_threads < self._max_workers:
+            thread_name = "%s_%d" % (
+                self._thread_name_prefix or self,
+                num_threads,
+            )
+            # _worker gained (initializer, initargs) after 3.6; pass
+            # them through when the running interpreter provides them.
+            worker_args = (weakref.ref(self, weakref_cb), self._work_queue)
+            if hasattr(self, "_initializer"):
+                worker_args += (
+                    self._initializer,
+                    getattr(self, "_initargs", ()),
+                )
+            t = threading.Thread(
+                name=thread_name,
+                target=_pool_worker,
+                args=worker_args,
+            )
+            t.daemon = True
+            t.start()
+            self._threads.add(t)
+            _pool_threads_queues[t] = self._work_queue
 
 
 class OraclePatchDownloader:
@@ -825,6 +945,19 @@ class OraclePatchDownloader:
             except Exception:
                 pass
 
+    @staticmethod
+    def __reset_progress(progress_function):
+        """Reopens progress display for a new batch (start of a batch).
+
+        No-op for callbacks without a reset hook.
+        """
+        reset_fn = getattr(progress_function, "reset", None)
+        if callable(reset_fn):
+            try:
+                reset_fn()
+            except Exception:
+                pass
+
     def __segments_per_file(self) -> int:
         """Number of Range segments used for large files."""
         if self.max_workers <= 1:
@@ -847,34 +980,52 @@ class OraclePatchDownloader:
         Returns:
             int: Total downloaded in bytes. Failed files contribute 0;
             errors are logged per file without aborting the rest.
+
+        Raises:
+            KeyboardInterrupt: re-raised after cancelling pending files
+                so a single Ctrl-C aborts promptly (exit 130 in the CLI).
         """
+        self.__reset_progress(progress_function)
         total_downloaded_bytes = 0
+        cancelled = threading.Event()
+        executor = _DaemonThreadPoolExecutor(
+            max_workers=self.max_workers
+        )
+        _register_pool(executor)
+        futures = []
         try:
-            with concurrent.futures.ThreadPoolExecutor(
-                max_workers=self.max_workers
-            ) as executor:
-                futures = [
-                    executor.submit(
-                        self.__download_task,
-                        url,
-                        oracle_checksum,
-                        task_target_dir,
-                        progress_function,
-                        dry_run_mode,
-                        known_size,
-                        display_name,
-                    )
-                    for (
-                        url,
-                        oracle_checksum,
-                        task_target_dir,
-                        known_size,
-                        display_name,
-                    ) in tasks
-                ]
-                for future in concurrent.futures.as_completed(futures):
-                    total_downloaded_bytes += future.result()
+            futures = [
+                executor.submit(
+                    self.__download_task,
+                    url,
+                    oracle_checksum,
+                    task_target_dir,
+                    progress_function,
+                    dry_run_mode,
+                    known_size,
+                    display_name,
+                    cancelled,
+                )
+                for (
+                    url,
+                    oracle_checksum,
+                    task_target_dir,
+                    known_size,
+                    display_name,
+                ) in tasks
+            ]
+            for future in concurrent.futures.as_completed(futures):
+                total_downloaded_bytes += future.result()
+        except KeyboardInterrupt:
+            cancelled.set()
+            for future in futures:
+                future.cancel()
+            _abandon_all_pools()
+            raise
+        else:
+            executor.shutdown(wait=True)
         finally:
+            _deregister_pool(executor)
             self.__close_all_progress(progress_function)
         return total_downloaded_bytes
 
@@ -887,6 +1038,7 @@ class OraclePatchDownloader:
         dry_run_mode,
         known_size=0,
         display_name=None,
+        cancelled=None,
     ) -> int:
         """Downloads a single file, logging (not raising) per-file errors.
 
@@ -908,6 +1060,7 @@ class OraclePatchDownloader:
                 self.__segments_per_file(),
                 known_size,
                 label,
+                cancelled,
             )
             if not dry_run_mode:
                 logging.info(
@@ -1012,11 +1165,13 @@ class OraclePatchDownloader:
         file_name,
         file_size,
         progress_function,
+        cancelled=None,
     ):
         """Downloads one Range segment into part_path at its offset.
 
         Retries transient errors; raises _FallbackToSingleStream if the
-        server answers anything other than 206.
+        server answers anything other than 206. Raises
+        _DownloadCancelled when the user aborts.
         """
         headers = dict(_HEADERS)
         headers["Range"] = f"bytes={start}-{end}"
@@ -1041,6 +1196,8 @@ class OraclePatchDownloader:
                 with open(part_path, "r+b") as part_file:
                     part_file.seek(start)
                     for chunk in resp.iter_content(_CHUNK_SIZE):
+                        if cancelled is not None and cancelled.is_set():
+                            raise _DownloadCancelled()
                         if not chunk:
                             continue
                         part_file.write(chunk)
@@ -1064,13 +1221,21 @@ class OraclePatchDownloader:
         raise last_error
 
     def __download_single_stream(
-        self, url, dest_path, file_name, progress_function, response=None
+        self,
+        url,
+        dest_path,
+        file_name,
+        progress_function,
+        response=None,
+        cancelled=None,
     ) -> int:
         """Streams url to dest_path in one connection.
 
         Args:
             response: an in-flight streaming response to consume, or None
                 to issue a new GET.
+            cancelled: optional threading.Event; raises _DownloadCancelled
+                between chunks when set.
 
         Returns:
             int: File size from content-length, or actual bytes written
@@ -1095,6 +1260,8 @@ class OraclePatchDownloader:
         total_dl = 0
         with open(dest_path, "wb") as dl_file:
             for chunk in resp_dl.iter_content(_CHUNK_SIZE):
+                if cancelled is not None and cancelled.is_set():
+                    raise _DownloadCancelled()
                 if not chunk:
                     continue
                 total_dl += len(chunk)
@@ -1125,7 +1292,13 @@ class OraclePatchDownloader:
             raise ChecksumMismatch
 
     def __download_segmented(
-        self, url, file_name, total_size, target_dir, progress_function
+        self,
+        url,
+        file_name,
+        total_size,
+        target_dir,
+        progress_function,
+        cancelled=None,
     ) -> int:
         """Downloads a large file in parallel Range segments.
 
@@ -1133,7 +1306,8 @@ class OraclePatchDownloader:
         mid-download. Partial .part files are removed on transient failure;
         on checksum mismatch the completed file is kept at its final name
         (same policy as single-stream downloads) and ChecksumMismatch
-        is raised.
+        is raised. On user abort (_DownloadCancelled) the .part file is
+        kept for resume on the next run.
         """
         part_path = target_dir + os.path.sep + file_name + ".part"
         final_path = target_dir + os.path.sep + file_name
@@ -1154,11 +1328,13 @@ class OraclePatchDownloader:
             )
             ranges = self.__split_ranges(total_size, num_segments)
             state = {"done": 0}
-            with concurrent.futures.ThreadPoolExecutor(
+            seg_executor = _DaemonThreadPoolExecutor(
                 max_workers=num_segments
-            ) as executor:
-                futures = [
-                    executor.submit(
+            )
+            _register_pool(seg_executor)
+            try:
+                seg_futures = [
+                    seg_executor.submit(
                         self.__download_range,
                         url,
                         start,
@@ -1168,11 +1344,15 @@ class OraclePatchDownloader:
                         file_name,
                         total_size,
                         progress_function,
+                        cancelled,
                     )
                     for start, end in ranges
                 ]
-                for future in concurrent.futures.as_completed(futures):
+                for future in concurrent.futures.as_completed(seg_futures):
                     future.result()
+            finally:
+                _deregister_pool(seg_executor)
+                seg_executor.shutdown(wait=True)
         except _FallbackToSingleStream as excep:
             logging.debug(
                 "Range not honored for %s (%s); retrying single-stream",
@@ -1180,7 +1360,7 @@ class OraclePatchDownloader:
                 excep,
             )
             self.__download_single_stream(
-                url, part_path, file_name, progress_function
+                url, part_path, file_name, progress_function, None, cancelled
             )
         except Exception:
             try:
@@ -1201,6 +1381,7 @@ class OraclePatchDownloader:
         max_segments=1,
         known_size=0,
         display_name=None,
+        cancelled=None,
     ):
         """Downloads to the target_dir the file specified by the url.
 
@@ -1226,6 +1407,9 @@ class OraclePatchDownloader:
             display_name (str): Human-readable label for log lines
                 (e.g. "<description> - <filename>"). Defaults to None,
                 which logs the bare file name.
+            cancelled (threading.Event): when set, in-flight chunk loops
+                raise _DownloadCancelled so Ctrl-C aborts promptly.
+                Defaults to None (no cooperative cancellation).
 
         Returns:
             int: Total downloaded in bytes
@@ -1275,6 +1459,7 @@ class OraclePatchDownloader:
                     ranged_total,
                     target_dir,
                     progress_function,
+                    cancelled,
                 )
                 self.__report_progress(
                     progress_function,
@@ -1319,6 +1504,7 @@ class OraclePatchDownloader:
                 file_name,
                 progress_function,
                 resp_dl,
+                cancelled,
             )
 
         self.__verify_checksum(target_dir, file_name, oracle_file_checksum)
