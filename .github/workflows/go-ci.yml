@@ -1,0 +1,37 @@
+name: Go CI
+
+# Guards the go.mod floor: this job runs the oldest supported toolchain,
+# so any dependency (or directive) bump beyond go1.22 fails here instead
+# of at release time. Lesson learned: `go get` upgrades the go directive
+# toward the local toolchain — after any `go get`, reset
+# `go mod edit -go=1.22`, re-run `go mod tidy`, and confirm `head -3 go.mod`.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  floor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go 1.22
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.x'
+
+      - name: Verify go.mod floor
+        run: test "$(go mod edit -json | jq -r .Go)" = "1.22"
+
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+        env:
+          GOFLAGS: -count=1

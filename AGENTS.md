@@ -1,30 +1,78 @@
 # AGENTS.md
 
-Single-purpose Python CLI downloader for Oracle quarterly patches (ARU catalog). No tests, no lint/typecheck, no package monorepo.
+Single-purpose Go CLI downloader for Oracle quarterly patches (ARU catalog) — single static binary, no runtime
+dependencies. The legacy Python implementation was removed from this branch (last state: `develop` at `6446de7`);
 
 ## Structure
-- `oracle_quarter_patch_downloader.py` — CLI entrypoint (`main()`), arg parsing, config load, orchestrates downloads. Hardcoded patch numbers: AHF `30166242`, OPatch `6880880`.
-- `oraclepatchdownloader.py` — library: `OraclePatchDownloader` class + `OraclePatch` / `OraclePatchFile` / `OraclePatchType` (`ahf` / `opatch` / `quarter_patches`) / `ChecksumMismatch` / `OracleSupportError`.
+- `cmd/oracle_quarter_patch_downloader` — CLI entrypoint (`main.go`: `run()` flow, exit codes), `flags.go` (pflag
+  parsing mirroring argparse, incl. bare `-p` = prompt shim), `*_test.go`. Hardcoded patch numbers: AHF `30166242`,
+  OPatch `6880880`.
+- `internal/downloader` — library: `Downloader` + `Catalog`/`Patch`/`PatchFile`/`PatchType`
+  (`ahf` / `opatch` / `quarter_patches`) / `ErrChecksumMismatch` / `SupportError`; files `client.go` (authed HTTP),
+  `auth.go` (logon), `catalog.go` (em_catalog parse), `config.go`/`csv.go`/`util.go` (pure logic),
+  `download.go` (engine), `progress.go` (`Progress` iface, `BarManager`), `tasks.go` (flows), `logf.go`.
 - `config.json.template`, `patches.csv.template` — copy to `config.json` / `patches.csv` to run. `config.json` is gitignored; never commit real credentials.
+- `internal/downloader/testdata/em_catalog/` — committed catalog slices for unit tests.
+- `docs/GO_REWRITE_PLAN.md` — original port plan (historical; behavior notes still useful).
 
 ## Run
-- `pip3 install -r requirements.txt --user` (Dockerfile uses `python:3.12-slim`; README says `>=3.6`).
-- `cp config.json.template config.json` + fill `username`, `password`, `target_dir`, `platforms`; then `./oracle_quarter_patch_downloader.py --dry-run` before real runs.
-- Safe verification without credentials/download cost: `python3 -m py_compile oracle_quarter_patch_downloader.py oraclepatchdownloader.py` and `./oracle_quarter_patch_downloader.py -h`. There is no test suite.
-- Release zip: `./build.sh` (requires a git tag; uses `git describe --tags --abbrev=0` and substitutes `$Id$` in `*.py`).
-- Docker image publishes only on git tags via `.github/workflows/docker-publish.yml`.
+- Requires Go >= 1.22. The `go 1.22` floor in `go.mod` is load-bearing: after ANY `go get`, run
+  `go mod edit -go=1.22 && go mod tidy` and confirm `head -3 go.mod` still says `go 1.22` (`go get` silently bumps the
+  directive toward the local toolchain — this has bitten twice: progressbar/x/sync, then x/term/x/sys).
+- `cp config.json.template config.json` + fill `username`, `password`, `target_dir`, `platforms`; then
+  `go run ./cmd/oracle_quarter_patch_downloader --dry-run` before real runs.
+- Safe verification without credentials/download cost: `go vet ./...`, `go test ./...`, `go build ./...`,
+  4-way `make cross` (`make test` runs the same suite). Full-catalog golden test is local-only and env-gated:
+  `ORACLE_TESTDATA=/path/to/target_with_em_catalog go test ./...` (skipped otherwise; never in CI).
+- Release archives: `./build.sh` (requires the tag first; calls `make dist VERSION=<tag>`, bakes it in via ldflags).
+- Docker image publishes only on git tags via `.github/workflows/docker-publish.yml`; floor guard + vet/test run on
+  push/PR via `.github/workflows/go-ci.yml` (Go 1.22 job).
 
 ## Gotchas
-- `config.json` defaults to `os.path.join(sys.path[0], "config.json")` (script dir, not cwd); `-c/--config` overrides the path (e.g. separate local vs Docker configs). Docker default mount is `/app/config.json` with `target_dir` set to `/patches`. `target_dir` is a required config key; missing keys and bad `ignored_*` regexes fail fast with exit 1.
-- `ignored_releases` / `ignored_description_words` are case-sensitive regexes evaluated with `re.search`; they must be JSON-escaped in `config.json`.
-- CSV patch-list mode (`-f`): exactly 5 columns `patch,ignored,description,group,platform`; blank/whitespace-only lines and `#` comments (even indented) are skipped via `_is_data_line()`. Blank platform = generic platform `2000`; numeric string = platform code; otherwise must exactly match `-l` platform name or the line is skipped.
-- `em_catalog.zip` in `target_dir` is reused if <24h old; use `-r/--refresh-catalog` (calls `cleanup_downloader_resources()`) to force redownload.
-- Oracle auth quirk: login requires `User-Agent: Wget/1.20.3` and manual redirect handling (`allow_redirects=False`). Do not "simplify" to `requests.Session` or `allow_redirects=True`.
-- HTML parsing must stay `html5lib` (Oracle HTML is broken); checksum comparison is uppercased SHA-256. Existing file with matching `content-length` size is skipped, then checksummed; on `ChecksumMismatch` the file is kept and only logged — user must delete it manually and rerun.
-- `quarter_patches/<version>/<platform>/description.txt` files are appended during run and deduplicated/sorted at the end; password-protected patches are skipped with an error log.
-- Parallelism: `-j/--jobs` (default 4, `1` = sequential) fans files out over a `ThreadPoolExecutor`; `jobs<=1` code paths are verbatim sequential (same order, abort-on-network-error). Large files are probed with `Range: bytes=0-0` (probe skipped when the catalog already reports a size below `_SEGMENT_THRESHOLD`, 100 MB) and, on a 206 answer, split into up to `min(jobs, 4)` segments; any non-206 answer falls back to single-stream at runtime. Segmented files download to `*.part` then `os.replace`; `.part` is removed on transient failure, kept-at-final-name on `ChecksumMismatch` (same keep-policy as single-stream). In parallel mode per-file errors (incl. `ChecksumMismatch`) are logged and contribute 0 bytes instead of aborting the batch. Progress: per-file `tqdm` bars via `TqdmProgressManager` in the CLI (one bar per concurrent file, `leave=False`, auto-disabled when not a TTY / `NO_PROGRESS` / `--no-progress`); the library only sees the `(file_name, file_size, total_downloaded)` callback plus optional `close_file`/`close_all` hooks — keep that contract. Probe outcome, branch decision, and segment start/done are `logging.debug` lines — a `--debug` run on a large file shows whether Oracle honors `Range`.
+- `config.json` defaults to next-to-the-executable (`DefaultConfigPath()`), not cwd; `-c/--config` overrides
+  (e.g. separate local vs Docker configs). Docker default mount is `/app/config.json` with `target_dir` set to
+  `/patches`. `target_dir` is a required config key; missing keys and bad `ignored_*` regexes fail fast with exit 1.
+- `ignored_releases` / `ignored_description_words` are case-sensitive regexes with `re.search` semantics, compiled
+  with RE2: PCRE-only constructs (backreferences, lookaround) are rejected at config load — fail fast with exit 1.
+  They must be JSON-escaped in `config.json`.
+- CSV patch-list mode (`-f`): exactly 5 columns `patch,ignored,description,group,platform`; blank/whitespace-only lines
+  and `#` comments (even indented) are skipped via `isDataLine()` (physical-line pre-filter, verbatim quirk). Blank
+  platform = generic platform `2000`; RAW-field numeric (padded numerics like `" 809 "` are NOT numeric, `"0809"` →
+  `"809"`) = platform code; otherwise must exactly match `-l` platform name on the raw field or the line is skipped.
+- `em_catalog.zip` in `target_dir` is reused if <24h old; use `-r/--refresh-catalog` (`CleanupResources()`) to force redownload.
+- Oracle auth quirk: login requires `User-Agent: Wget/1.20.3` and manual redirect handling (301/302/307 only,
+  `CheckRedirect` refuses). Do not "simplify" to automatic redirects.
+- HTML scraping uses `golang.org/x/net/html` (lenient parser — Oracle HTML is broken), pinned to a go1.22-compatible
+  version (see floor rule above); link match is substring `.zip` on raw hrefs. Checksum comparison is uppercased
+  SHA-256. Existing file with matching `content-length` size is skipped, then checksummed; on `ErrChecksumMismatch`
+  the file is kept and only logged — user must delete it manually and rerun. Cancel (Ctrl-C) keeps partials too
+  (resume on next run); only transient segmented failures remove `.part`.
+- `quarter_patches/<version>/<platform>/description.txt` files are appended during run (even dry-run) and
+  deduplicated/sorted at the end; password-protected patches are skipped with a WARNING (demoted from ERROR).
+- Filename extraction keeps a trailing bare `?` (`\?.+$` verbatim); non-Oracle URLs keep scheme/host slashes — tests
+  stage nested dirs via `stageTaskFile` for this reason.
+- Parallelism: `-j/--jobs` (default 4, `1` = sequential) fans files out over an errgroup+semaphore; sequential paths
+  preserve order and abort on network error. Large files are probed with `Range: bytes=0-0` (probe skipped when the
+  catalog already reports a size below `segmentThreshold`, 100 MB) and, on a 206 answer, split into up to
+  `min(jobs, 4)` segments; any non-206 answer falls back to single-stream at runtime. Segmented files download to
+  `*.part` then rename. DELIBERATE DIVERGENCE from Python: at most ONE segmented download runs at a time
+  (`segmentedSem`, ctx-aware wait so Ctrl-C aborts queued files) — Python allows up to `jobs×4` concurrent streams,
+  which throttles per-connection throughput against Oracle. Small single-stream files still fill all `-j` slots;
+  worst case is now `jobs+3` streams, not `jobs×4`. In parallel mode per-file errors (incl. `ErrChecksumMismatch`) are logged and contribute
+  0 bytes instead of aborting the batch. Progress: `Progress` interface (`Update`/`CloseFile`/`CloseAll`/`Reset`)
+  with `BarManager` (mpb container, one line per file, dropped at 100% — drop BEFORE completion since
+  `Abort` on a completed bar is a silent no-op; no fixed line slots, unlike tqdm positions) or
+  `PlainProgress`; auto-disabled when not a TTY / `NO_PROGRESS` / `--no-progress`. Bars AND logs share
+  stderr: slog output routes through `BarManager.LogWriter()` (mpb prints them above the bars); writing to the
+  terminal past mpb corrupts its cursor accounting. Probe outcome, branch decision,
+  and segment start/done are debug logs — a `--debug` run on a large file shows whether Oracle honors `Range`.
+- Recommendation buckets iterate in SORTED (cid, platform) order for determinism (Python follows catalog document
+  order; totals match). `components_recommendations/group/release` chains share one walker with standalone releases.
+- Log envelope is slog TextHandler (`time= level= msg=`), NOT Python's `DATE - name - LEVEL - msg`; message texts stay
+  verbatim. Exit codes: 0 ok / 1 config-or-connect / 2 flag syntax / 130 on Ctrl-C (signal.NotifyContext).
+- The `components.xml` DB-family allowlist lives in `dbFamilyReleaseNames` (one-line additions).
 
 ## Release
-- Flow is `develop` → merge to `main` → tag `vX.Y.Z` (lightweight, `v`-prefixed) on `main` → `./build.sh` → push branches + tag → `gh release create` with the `build/*.zip` asset. Tag push also triggers Docker publish (`:latest` + version tag).
-- `./build.sh` requires the tag to exist first (`git describe --tags --abbrev=0` bakes it into `$Id$` and the zip name); `build/` is gitignored, never committed.
-- Exact sequence: commit on `develop`; `git checkout main && git merge develop`; `git tag vX.Y.Z`; `./build.sh`; `git push origin develop main vX.Y.Z`; `gh release create vX.Y.Z --title "vX.Y.Z" --notes "..." "build/oracle_quarter_patch_downloader_vX.Y.Z.zip"`.
+- Flow is `develop` → merge to `main` → tag `vX.Y.Z` (lightweight, `v`-prefixed) on `main` → `./build.sh` → push branches + tag → `gh release create` with the `build/dist/*` assets. Tag push also triggers Docker publish (`:latest` + version tag, amd64+arm64 scratch image ~15 MB).
+- `./build.sh` requires the tag to exist first (`git describe --tags --abbrev=0` bakes it into the binary via ldflags and into archive names); `build/` is gitignored, never committed.
+- Exact sequence: commit on `develop`; `git checkout main && git merge develop`; `git tag vX.Y.Z`; `./build.sh`; `git push origin develop main vX.Y.Z`; `gh release create vX.Y.Z --title "vX.Y.Z" --notes "..." build/dist/*`.

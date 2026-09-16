@@ -1,0 +1,58 @@
+name: Release binaries
+
+# Tag push builds the static binaries and attaches them to the GitHub
+# Release. CGO_ENABLED=0 is set: the binary is pure Go and must stay
+# statically linked.
+
+on:
+  push:
+    tags:
+      - '*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+            ext: .exe
+          - goos: darwin
+            goarch: arm64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go 1.22
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.x'
+
+      - name: Build static binary
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+        run: |
+          TAG="${GITHUB_REF##*/}"
+          OUT="oracle_quarter_patch_downloader_${TAG}_${GOOS}_${GOARCH}${{ matrix.ext }}"
+          go build -ldflags "-X main.version=${TAG}" \
+            -o "${OUT}" ./cmd/oracle_quarter_patch_downloader
+          sha256sum "${OUT}" > "${OUT}.sha256"
+          echo "ASSET=${OUT}" >> "$GITHUB_ENV"
+          echo "SUM=${OUT}.sha256" >> "$GITHUB_ENV"
+
+      - name: Attach to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ env.ASSET }}
+            ${{ env.SUM }}

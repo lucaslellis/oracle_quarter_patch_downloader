@@ -1,0 +1,99 @@
+<?xml version='1.0' encoding='utf-8'?>
+<results><generated_date in_epoch_ms="1789494132000">2026-09-15 17:42:12</generated_date>
+   <components><ctype name="PRODUCT"><component cid="93920">
+            <name oracle_owned="Y" certify_enabled="N">JD Edwards EnterpriseOne User Productivity Kit for General Ledger with 9.1 Tools</name>
+            <type>REAL</type>
+            <category>14</category>
+         </component>
+         </ctype><ctype name="RELEASE"><component cid="27745" product_cid="912">
+            <name>Oracle Identity Management</name>
+            <version>11.1.1.6.0</version>
+            <run_mode>32</run_mode>
+            <run_mode>64</run_mode>
+            <ua_enabled value="N" />
+            <cc_enabled value="N" />
+            <platinum_support_enabled value="N" />
+            <recommended value="N" />
+            <comments>
+               <comment type="EXTERNAL">&lt;p&gt;For information on Exalogic support, refer to &lt;a href="https://support.oracle.com/epmos/faces/DocumentDisplay?id=1368307.1" target="_BLANK"&gt;My Oracle Support Doc ID 1368307.1&lt;/a&gt;&lt;/p&gt;
+&lt;p&gt;For information on Virtualization support, refer to &lt;a href="http://www.oracle.com/technetwork/middleware/ias/oracleas-supported-virtualization-089265.html" target="_BLANK"&gt;Supported Virtualization Technologies with Oracle Fusion Middleware&lt;/a&gt;&lt;/p&gt;</comment>
+            </comments>
+         </component>
+         <component cid="6501" product_cid="564">
+            <name>Oracle Database</name>
+            <version>9.0.1.1.0</version>
+            <run_mode>32</run_mode>
+            <ua_enabled value="N" />
+            <cc_enabled value="N" />
+            <platinum_support_enabled value="N" />
+            <recommended value="N" />
+            <product id="9480" />
+            <release id="8090110" />
+            <em_target_tag not_em_feature="Exadata">oracle_database</em_target_tag>
+         </component>
+         <component cid="856692" product_cid="3341">
+            <name>Oracle Database Client</name>
+            <version>18.0.0.0.0</version>
+            <run_mode>32</run_mode>
+            <run_mode>64</run_mode>
+            <ua_enabled value="N" />
+            <cc_enabled value="N" />
+            <platinum_support_enabled value="N" />
+            <recommended value="N" />
+            <release id="600000000102910" />
+         </component>
+         <component cid="880938" real_release_cid="853393" product_cid="997">
+            <name>RAC One Node</name>
+            <version>19.0.0.0.0</version>
+            <run_mode>64</run_mode>
+            <ua_enabled value="N" />
+            <cc_enabled value="N" />
+            <platinum_support_enabled value="N" />
+            <recommended value="N" />
+            <release id="600000000112694" />
+            <lifecycle>
+               <date type="eol_extended" in_epoch_ms="1988064000000">2032-12-31</date>
+               <date type="eol_premium" in_epoch_ms="1893369600000">2029-12-31</date>
+               <date type="eol_sustain" in_epoch_ms="4924800000">1970-02-27</date>
+            </lifecycle>
+         </component>
+         </ctype><ctype name="PLATFORM"><component cid="72417">
+            <name>Linux ARM 32-bit VFP SoftFP ABI</name>
+            <em_target_tag>host</em_target_tag>
+            <platform id="523" />
+         </component>
+         </ctype><ctype name="PLATFORM-VERSION"><component cid="778736" platform_cid="8">
+            <name>IBM i on POWER Systems</name>
+            <version>7.3</version>
+            <bugdb platform_version_id="2028024" />
+         </component>
+         </ctype><ctype name="WILDCARD-RELEASE"><component cid="1562" product_cid="563">
+            <name>Oracle Real Application Clusters</name>
+            <version>11.1.0.6+</version>
+            <regexp>
+               ^11\.1\.0\.([6-9]|\d{2,})
+            </regexp>
+         </component>
+         </ctype><ctype name="CONFIG-GROUP"><group parent_cid="253234" child_cid="1147" />
+         </ctype><ctype name="RELEASE-COMPONENT"><group parent_cid="571" child_cid="1173" />
+         </ctype><ctype name="CODE_LIST"><component cid="7133">
+            <name>Product Category Codes</name>
+            <code_list>
+              <code id="12">Databases</code>
+              <code id="13">Desktop Applications, Browsers and Clients</code>
+              <code id="11">Agents</code>
+              <code id="14">Enterprise Applications</code>
+              <code id="16">Management and Development Tools</code>
+              <code id="17">Middleware</code>
+              <code id="18">Operating Systems</code>
+              <code id="19">Services</code>
+              <code id="20">Other</code>
+              <code id="21">Virtualization Software</code>
+              <code id="22">Directory/LDAP Services</code>
+              <code id="26">Cloud Service</code>
+              <code id="25">Mobile Applications, Browsers, and Clients</code>
+              <code id="24">Application Servers</code>
+              <code id="23">Engineered Systems</code>
+            </code_list>
+         </component>
+         </ctype></components></results>

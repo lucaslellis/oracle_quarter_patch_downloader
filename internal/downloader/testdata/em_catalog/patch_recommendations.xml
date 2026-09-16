@@ -1,0 +1,494 @@
+<?xml version='1.0' encoding='utf-8'?>
+<results><patches><patch uid="326a6f3e46138324145c01986c4ec657" has_prereqs="n" has_postreqs="n" is_system_patch="y"> 
+      <bug> 
+        <number>39834069</number>
+        <abstract>GI MRP 23.26.2.0.0 AUG 2026</abstract>
+      </bug> 
+      <name>39834069</name>
+      <type>Patch</type>
+      <status>Available</status>
+      <access id="d">Password protected</access> 
+      <url> 
+        <patch_readme host="https://updates.oracle.com">/Orion/Services/download?type=readme&amp;aru=29049449&amp;patch_password=</patch_readme> 
+        <patch_details>/download/39834069.html</patch_details>
+      </url> 
+      <request_id>29049449</request_id>
+      <urm_components> 
+        <qparts ctype_id="201"> 
+          <qpart cid="32615" version="Q5">Oracle Database - Enterprise Edition</qpart> 
+          <qpart cid="42353" version="Q790">Oracle Server - Standard Edition</qpart> 
+        </qparts> 
+      </urm_components> 
+      <product id="9480" bugdb_id="5">Oracle Database Family</product> 
+      <release id="60000000015492002120" name="23.26.2.0.0DBRU" platform_patch_not_required="Y" psu="Y" cc="Y">Oracle Database 23.26.2.0.0 DBRU</release> 
+      <platform id="226" bugdb_id="226">Linux x86-64</platform> 
+      <language id="0" iso_code="EN">American English</language> 
+      <translations_available>No</translations_available> 
+      <classification id="185">Security</classification> 
+      <patch_classification id="185">Security</patch_classification> 
+      <life_cycle id="175">Recommended</life_cycle> 
+      <support_level id="G">General Support</support_level> 
+      <entitlements> 
+        <entitlement code="SW" /> 
+      </entitlements> 
+      <comments>A password is required to download this patch.  Please contact Oracle Support Services to verify the suitability of this patch and obtain the password.</comments>
+      <fixes_bugs truncated="no"> 
+        <bug> 
+          <number>38494116</number>
+          <abstract>Fix for Bug 38494116</abstract>
+        </bug> 
+        <bug> 
+          <number>39052286</number>
+          <abstract>Fix for Bug 39052286</abstract>
+        </bug> 
+        <bug> 
+          <number>39060101</number>
+          <abstract>Fix for Bug 39060101</abstract>
+        </bug> 
+        <bug> 
+          <number>39060241</number>
+          <abstract>Fix for Bug 39060241</abstract>
+        </bug> 
+        <bug> 
+          <number>39127997</number>
+          <abstract>Fix for Bug 39127997</abstract>
+        </bug> 
+        <bug> 
+          <number>39128024</number>
+          <abstract>Fix for Bug 39128024</abstract>
+        </bug> 
+        <bug> 
+          <number>39178204</number>
+          <abstract>Fix for Bug 39178204</abstract>
+        </bug> 
+        <bug> 
+          <number>39234501</number>
+          <abstract>Fix for Bug 39234501</abstract>
+        </bug> 
+        <bug> 
+          <number>39290842</number>
+          <abstract>Fix for Bug 39290842</abstract>
+        </bug> 
+        <bug> 
+          <number>39291028</number>
+          <abstract>Fix for Bug 39291028</abstract>
+        </bug> 
+        <bug> 
+          <number>39291038</number>
+          <abstract>Fix for Bug 39291038</abstract>
+        </bug> 
+        <bug> 
+          <number>39293442</number>
+          <abstract>Fix for Bug 39293442</abstract>
+        </bug> 
+        <bug> 
+          <number>39369197</number>
+          <abstract>Fix for Bug 39369197</abstract>
+        </bug> 
+        <bug> 
+          <number>39395452</number>
+          <abstract>Fix for Bug 39395452</abstract>
+        </bug> 
+        <bug> 
+          <number>39533410</number>
+          <abstract>Fix for Bug 39533410</abstract>
+        </bug> 
+        <bug> 
+          <number>39569695</number>
+          <abstract>Fix for Bug 39569695</abstract>
+        </bug> 
+        <bug> 
+          <number>39575331</number>
+          <abstract>Fix for Bug 39575331</abstract>
+        </bug> 
+        <bug> 
+          <number>39661066</number>
+          <abstract>Fix for Bug 39661066</abstract>
+        </bug> 
+        <bug> 
+          <number>39661082</number>
+          <abstract>Fix for Bug 39661082</abstract>
+        </bug> 
+        <bug> 
+          <number>39661089</number>
+          <abstract>Fix for Bug 39661089</abstract>
+        </bug> 
+        <bug> 
+          <number>39661105</number>
+          <abstract>Fix for Bug 39661105</abstract>
+        </bug> 
+        <bug> 
+          <number>39661114</number>
+          <abstract>Fix for Bug 39661114</abstract>
+        </bug> 
+        <bug> 
+          <number>39739695</number>
+          <abstract>Fix for Bug 39739695</abstract>
+        </bug> 
+        <bug> 
+          <number>39779336</number>
+          <abstract>Fix for Bug 39779336</abstract>
+        </bug> 
+        <bug> 
+          <number>39779540</number>
+          <abstract>Fix for Bug 39779540</abstract>
+        </bug> 
+        <bug> 
+          <number>39788260</number>
+          <abstract>[RDBMS] CVE-2026-24400 UPGRADE JACKSON-DATABIND TO 2.22.1</abstract>
+        </bug> 
+      </fixes_bugs> 
+      <size>506660663</size>
+      <files> 
+        <file> 
+          <name>p39834069_2326200DBRU_Linux-x86-64.zip</name>
+          <size>506660663</size>
+          <download_url host="https://updates.oracle.com">/Orion/Services/download/p39834069_2326200DBRU_Linux-x86-64.zip?aru=29049449&amp;patch_file=p39834069_2326200DBRU_Linux-x86-64.zip</download_url> 
+          <digest type="SHA-256">2B06E1D30513C763A47FB900B39C2C128AFF6E6AB78E9B12895908B19E239364</digest> 
+          <digest type="SHA-1">5D0EE21E891D598BEB77199695FAFF030F18405F</digest> 
+        </file> 
+      </files> 
+      <updated_date in_epoch_ms="1789456293000">2026-09-15 07:11:33</updated_date> 
+      <released_date in_epoch_ms="1786435583000">2026-08-11 08:06:23</released_date> 
+    </patch> 
+    <patch uid="cdf20402a8406f4ba4f55f2f1f9f5e4a" has_prereqs="y" has_postreqs="n" is_system_patch="n"> 
+      <bug> 
+        <number>39834065</number>
+        <abstract>DATABASE MRP 23.26.2.0.0 AUG 2026</abstract>
+      </bug> 
+      <name>39834065</name>
+      <type>Patch</type>
+      <status>Available</status>
+      <access id="d">Password protected</access> 
+      <url> 
+        <patch_readme host="https://updates.oracle.com">/Orion/Services/download?type=readme&amp;aru=29020968&amp;patch_password=</patch_readme> 
+        <patch_details>/download/39834065.html</patch_details>
+      </url> 
+      <request_id>29020968</request_id>
+      <urm_components> 
+        <qparts ctype_id="201"> 
+          <qpart cid="32615" version="Q5">Oracle Database - Enterprise Edition</qpart> 
+          <qpart cid="42353" version="Q790">Oracle Server - Standard Edition</qpart> 
+        </qparts> 
+      </urm_components> 
+      <product id="9480" bugdb_id="5">Oracle Database Family</product> 
+      <release id="60000000015492002120" name="23.26.2.0.0DBRU" platform_patch_not_required="Y" psu="Y" cc="Y">Oracle Database 23.26.2.0.0 DBRU</release> 
+      <platform id="226" bugdb_id="226">Linux x86-64</platform> 
+      <language id="0" iso_code="EN">American English</language> 
+      <translations_available>No</translations_available> 
+      <classification id="185">Security</classification> 
+      <patch_classification id="185">Security</patch_classification> 
+      <life_cycle id="175">Recommended</life_cycle> 
+      <support_level id="G">General Support</support_level> 
+      <entitlements> 
+        <entitlement code="SW" /> 
+      </entitlements> 
+      <comments>A password is required to download this patch.  Please contact Oracle Support Services to verify the suitability of this patch and obtain the password.</comments>
+      <patch_relationships> 
+        <related_patch> 
+          <bug> 
+            <number>39093711</number>
+            <abstract>DATABASE RELEASE UPDATE 23.26.2.0.0</abstract>
+          </bug> 
+          <relation_types> 
+            <relation_type>Prereq</relation_type> 
+          </relation_types> 
+          <name>39093711</name>
+          <type>Patch</type>
+          <patch_details>/Orion/Services/search?bug=39093711&amp;release=600000000154921</patch_details>
+        </related_patch> 
+      </patch_relationships> 
+      <fixes_bugs truncated="no"> 
+        <bug> 
+          <number>38494116</number>
+          <abstract>Fix for Bug 38494116</abstract>
+        </bug> 
+        <bug> 
+          <number>39052286</number>
+          <abstract>Fix for Bug 39052286</abstract>
+        </bug> 
+        <bug> 
+          <number>39060101</number>
+          <abstract>Fix for Bug 39060101</abstract>
+        </bug> 
+        <bug> 
+          <number>39060241</number>
+          <abstract>Fix for Bug 39060241</abstract>
+        </bug> 
+        <bug> 
+          <number>39127997</number>
+          <abstract>Fix for Bug 39127997</abstract>
+        </bug> 
+        <bug> 
+          <number>39128024</number>
+          <abstract>Fix for Bug 39128024</abstract>
+        </bug> 
+        <bug> 
+          <number>39178204</number>
+          <abstract>Fix for Bug 39178204</abstract>
+        </bug> 
+        <bug> 
+          <number>39234501</number>
+          <abstract>Fix for Bug 39234501</abstract>
+        </bug> 
+        <bug> 
+          <number>39290842</number>
+          <abstract>Fix for Bug 39290842</abstract>
+        </bug> 
+        <bug> 
+          <number>39291028</number>
+          <abstract>Fix for Bug 39291028</abstract>
+        </bug> 
+        <bug> 
+          <number>39291038</number>
+          <abstract>Fix for Bug 39291038</abstract>
+        </bug> 
+        <bug> 
+          <number>39293442</number>
+          <abstract>Fix for Bug 39293442</abstract>
+        </bug> 
+        <bug> 
+          <number>39369197</number>
+          <abstract>Fix for Bug 39369197</abstract>
+        </bug> 
+        <bug> 
+          <number>39395452</number>
+          <abstract>Fix for Bug 39395452</abstract>
+        </bug> 
+        <bug> 
+          <number>39533410</number>
+          <abstract>Fix for Bug 39533410</abstract>
+        </bug> 
+        <bug> 
+          <number>39569695</number>
+          <abstract>Fix for Bug 39569695</abstract>
+        </bug> 
+        <bug> 
+          <number>39575331</number>
+          <abstract>Fix for Bug 39575331</abstract>
+        </bug> 
+        <bug> 
+          <number>39661066</number>
+          <abstract>Fix for Bug 39661066</abstract>
+        </bug> 
+        <bug> 
+          <number>39661082</number>
+          <abstract>Fix for Bug 39661082</abstract>
+        </bug> 
+        <bug> 
+          <number>39661089</number>
+          <abstract>Fix for Bug 39661089</abstract>
+        </bug> 
+        <bug> 
+          <number>39661105</number>
+          <abstract>Fix for Bug 39661105</abstract>
+        </bug> 
+        <bug> 
+          <number>39661114</number>
+          <abstract>Fix for Bug 39661114</abstract>
+        </bug> 
+        <bug> 
+          <number>39739695</number>
+          <abstract>Fix for Bug 39739695</abstract>
+        </bug> 
+        <bug> 
+          <number>39779336</number>
+          <abstract>Fix for Bug 39779336</abstract>
+        </bug> 
+        <bug> 
+          <number>39779540</number>
+          <abstract>Fix for Bug 39779540</abstract>
+        </bug> 
+        <bug> 
+          <number>39788260</number>
+          <abstract>[RDBMS] CVE-2026-24400 UPGRADE JACKSON-DATABIND TO 2.22.1</abstract>
+        </bug> 
+      </fixes_bugs> 
+      <size>389483971</size>
+      <files> 
+        <file> 
+          <name>p39834065_2326200DBRU_Linux-x86-64.zip</name>
+          <size>389483971</size>
+          <download_url host="https://updates.oracle.com">/Orion/Services/download/p39834065_2326200DBRU_Linux-x86-64.zip?aru=29020968&amp;patch_file=p39834065_2326200DBRU_Linux-x86-64.zip</download_url> 
+          <digest type="SHA-1">9610CD0282314B0C1DDF27AD8D49131EFB276B32</digest> 
+          <digest type="SHA-256">E1EB2826B3499EC2A06CB7536DD8BBCC2F7E67568286010BC12F291E72F63028</digest> 
+        </file> 
+      </files> 
+      <updated_date in_epoch_ms="1789456269000">2026-09-15 07:11:09</updated_date> 
+      <released_date in_epoch_ms="1786417654000">2026-08-11 03:07:34</released_date> 
+    </patch> 
+    <patch uid="3d7baceee0accc10c7dc2b597429532d" has_prereqs="n" has_postreqs="n" is_system_patch="y"> 
+      <bug> 
+        <number>39949229</number>
+        <abstract>GI MRP 23.26.3.0.0 SEP2 2026</abstract>
+      </bug> 
+      <name>39949229</name>
+      <type>Patch</type>
+      <status>Available</status>
+      <access id="d">Password protected</access> 
+      <url> 
+        <patch_readme host="https://updates.oracle.com">/Orion/Services/download?type=readme&amp;aru=29077878&amp;patch_password=</patch_readme> 
+        <patch_details>/download/39949229.html</patch_details>
+      </url> 
+      <request_id>29077878</request_id>
+      <urm_components> 
+        <qparts ctype_id="201"> 
+          <qpart cid="32615" version="Q5">Oracle Database - Enterprise Edition</qpart> 
+          <qpart cid="42353" version="Q790">Oracle Server - Standard Edition</qpart> 
+        </qparts> 
+      </urm_components> 
+      <product id="9480" bugdb_id="5">Oracle Database Family</product> 
+      <release id="60000000015492002134" name="23.26.3.0.0DBRU" platform_patch_not_required="Y" psu="Y" cc="Y">Oracle Database 23.26.3.0.0 DBRU</release> 
+      <platform id="226" bugdb_id="226">Linux x86-64</platform> 
+      <language id="0" iso_code="EN">American English</language> 
+      <translations_available>No</translations_available> 
+      <classification id="185">Security</classification> 
+      <patch_classification id="185">Security</patch_classification> 
+      <life_cycle id="175">Recommended</life_cycle> 
+      <support_level id="G">General Support</support_level> 
+      <entitlements> 
+        <entitlement code="SW" /> 
+      </entitlements> 
+      <comments>A password is required to download this patch.  Please contact Oracle Support Services to verify the suitability of this patch and obtain the password.</comments>
+      <fixes_bugs truncated="no"> 
+        <bug> 
+          <number>39661089</number>
+          <abstract>Fix for Bug 39661089</abstract>
+        </bug> 
+        <bug> 
+          <number>39739695</number>
+          <abstract>Fix for Bug 39739695</abstract>
+        </bug> 
+        <bug> 
+          <number>39779336</number>
+          <abstract>Fix for Bug 39779336</abstract>
+        </bug> 
+        <bug> 
+          <number>39779540</number>
+          <abstract>Fix for Bug 39779540</abstract>
+        </bug> 
+        <bug> 
+          <number>39788260</number>
+          <abstract>[RDBMS] CVE-2026-24400 UPGRADE JACKSON-DATABIND TO 2.22.1</abstract>
+        </bug> 
+        <bug> 
+          <number>39890510</number>
+          <abstract>REVERT FIX FOR 38609764 TO ADDRESS ORA-00932</abstract>
+        </bug> 
+        <bug> 
+          <number>39935553</number>
+          <abstract>REVERT OF BUG 38045585: APPLICATION FUNCTION FAILED WITH ORA-06502 ERROR AFTER DATABASE PATCHED TO 19.32</abstract>
+        </bug> 
+      </fixes_bugs> 
+      <size>297747552</size>
+      <files> 
+        <file> 
+          <name>p39949229_2326300DBRU_Linux-x86-64.zip</name>
+          <size>297747552</size>
+          <download_url host="https://updates.oracle.com">/Orion/Services/download/p39949229_2326300DBRU_Linux-x86-64.zip?aru=29077878&amp;patch_file=p39949229_2326300DBRU_Linux-x86-64.zip</download_url> 
+          <digest type="SHA-256">6782E31FD1B187BA9338385894F3C3C2347C33006E0A2DAD4BDE87F2E23A922B</digest> 
+          <digest type="SHA-1">FB803905E8584284147E20519E98F0C67CFBD97D</digest> 
+        </file> 
+      </files> 
+      <updated_date in_epoch_ms="1789456142000">2026-09-15 07:09:02</updated_date> 
+      <released_date in_epoch_ms="1788231561000">2026-09-01 02:59:21</released_date> 
+    </patch> 
+    </patches><standalone_recommendations><release cid="566" md5_sum="a3427fc7e9bc5e905cc59dcc23c27aba">
+      <em_target_tag not_em_feature="Exadata">oracle_database</em_target_tag>
+      <platform id="23" md5_sum="a8a89f37f2ba10093ed9b6a62f73ae7c">
+        <patch uid="cc703340079ff63d90718a897d5a29d1" /> 
+        <patch uid="a1caa69b26a04a8a2e95df12e481027f" /> 
+      </platform>
+      <platform id="46" md5_sum="694eed0fdd6c604cd2c7a8b611ce062b">
+        <patch uid="81ea701f96cb7ebd8c10bcf453df5072" /> 
+        <patch uid="aa2981622a5e400b9a810545b79dcce9" /> 
+      </platform>
+      <platform id="59" md5_sum="41c02d55d412be05f4fc9113fab61538">
+        <patch uid="6789d61d2f81a6f4e6e035686e63d54b" /> 
+        <patch uid="c9952b9ef23f48c7ee10e1a0439d9304" /> 
+      </platform>
+      <platform id="197" md5_sum="02d243d657ff95ef61f418eb308d8817">
+        <patch uid="1b0c942b88a657359122cac722567316" /> 
+        <patch uid="e7b7db78a72eda5d94e4013850728dc2" /> 
+        <patch uid="3d468852d04775a75355de38d3d9c3a5" /> 
+      </platform>
+      <platform id="212" md5_sum="ce7041633ad0a7b151b0f4de86d58f23">
+        <patch uid="ecd20ec5ff5a1cda3d97098ffb6bd76a" /> 
+        <patch uid="bf1a4877bef15b12d2590e85246336f2" /> 
+      </platform>
+      <platform id="226" md5_sum="18245fa42e6cc2b18d2ab33d0b6365e5">
+        <patch uid="4fb13f111f577b1a6a8755be220f0f48" /> 
+        <patch uid="6fdcf128def3491b53b77719d67b3ac4" /> 
+      </platform>
+      <platform id="233" md5_sum="5529b10834db1ef5b4227826855b096f">
+        <patch uid="c4cc9a11d92741e20be3a1e0dcd81d88" /> 
+      </platform>
+      <platform id="267" md5_sum="cb25086c359cfa57bab99b6babf45502">
+        <patch uid="d9d4b0f6b5b06a43de75105e5cf305a7" /> 
+        <patch uid="388668b7e86b628e11d9eaca7b56b345" /> 
+      </platform>
+      <platform id="912" md5_sum="373e8080ba4b17e649e9222ee64a4b8e">
+        <patch uid="4f90bbc5b2d2f906e574166d820f9294" /> 
+      </platform>
+      <platform id="2000" md5_sum="5416d8176a7ecc97cc69f8c877803ee8">
+        <patch uid="60e82a69677464029e5ae086f6bb9482" /> 
+        <patch uid="2856b827b54f94cb88fb0c0a392a510d" /> 
+      </platform>
+    </release>
+    <release cid="567" md5_sum="4a896dff8510098929d309fb8c0a0c43">
+      <em_target_tag not_em_feature="Exadata">oracle_database</em_target_tag>
+      <platform id="23" md5_sum="614197a8d8cd380a2d928eaee7b9c359">
+        <patch uid="ac281f227c2731bee57819f572e407e7" /> 
+        <patch uid="4947c0f5adb2ee163a6cbd27c1b57ffb" /> 
+        <patch uid="7f380519d9f6b1e6badac1d4f6f863e3" /> 
+      </platform>
+      <platform id="46" md5_sum="fde6e4139d24cc5d5e8bba76a1a415f7">
+        <patch uid="1bb7cb40f2447bebadc7fef9ec4f2e3d" /> 
+        <patch uid="484bbc0c985289a820cf376c6c0012b4" /> 
+        <patch uid="8ff7f7b0e3f0fbcbb03a647384356e87" /> 
+      </platform>
+      <platform id="59" md5_sum="3bce5f15b21dc803a2e7d581b29b8ce3">
+        <patch uid="ae69061f9900c4a6866f502aa9247585" /> 
+        <patch uid="32b6ba33a9beb2ae162f7c4cb283da01" /> 
+        <patch uid="d93df5c5e267e1117f9cc50ba9492571" /> 
+      </platform>
+      <platform id="197" md5_sum="41f082e5035e09073f44893341ad416d">
+        <patch uid="b33284c1fb49e8be0c4ee5d9da301d33" /> 
+        <patch uid="ad0344b92987d2482d5f2d1f1ec77275" /> 
+        <patch uid="f1080112aa40d8dac627bf64013ad7f5" /> 
+        <patch uid="80e42f1428294c0cbcab110899951573" /> 
+      </platform>
+      <platform id="212" md5_sum="d728398df6422355a6a5e436f0a74cbd">
+        <patch uid="58966b586bdd109e8d78d339cdbf2a2f" /> 
+        <patch uid="c2ddc300d8be91f0a2cd6970a7c17053" /> 
+        <patch uid="fa79df56e12c3efbbde6932a546f3718" /> 
+      </platform>
+      <platform id="226" md5_sum="6f8b324bb844644fb44fea64ee45b586">
+        <patch uid="4539269e03e813af50e5673e288bdd64" /> 
+        <patch uid="5888be14eb2f7293229923d82e09419a" /> 
+        <patch uid="2251226a216c7d8eaea379eb540e1f5c" /> 
+      </platform>
+      <platform id="233" md5_sum="040e15ed90b20ce57150e520ee32eff0">
+        <patch uid="7a6bee950d8f7f387b3c6425555d3cbd" /> 
+        <patch uid="08fa95e0cf3ad10a9db362e3e6ae439c" /> 
+      </platform>
+      <platform id="912" md5_sum="fc23d74ee86d927ee6005ae553d6a856">
+        <patch uid="f4701bf05459d248350fd71bc029f113" /> 
+        <patch uid="9bef09dd0ba514b9c97f9bebf1daae74" /> 
+      </platform>
+      <platform id="2000" md5_sum="23102867321aef2bf22b38b0001fe87f">
+        <patch uid="60e82a69677464029e5ae086f6bb9482" /> 
+        <patch uid="2856b827b54f94cb88fb0c0a392a510d" /> 
+        <patch uid="1ad9994642dd55ce3715bd849bc29d8e" /> 
+        <patch uid="09851a854510b827c10d9588e59d2f48" /> 
+      </platform>
+    </release>
+    </standalone_recommendations><components_recommendations><group parent_cid="567" child_cid="90852" md5_sum="0c3a22276839e3f44522b8ccf2843ce9">
+      <release cid="567" md5_sum="0d8ee735bbf75e5fec07927c9fb8b6c6">
+        <em_target_tag not_em_feature="Exadata">oracle_database</em_target_tag>
+        <platform id="2000" md5_sum="4513c8e397d9494cee7d086059aaebd6">
+          <patch uid="4fce7fa8c07b8ab1ebee0986f96969f3" /> 
+        </platform>
+      </release>
+    </group>
+    </components_recommendations></results>

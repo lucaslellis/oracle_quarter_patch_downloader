@@ -4,3 +4,7 @@ cookies.txt
 patches/*
 *.pyc
 build/*
+# Go build artifacts
+/oracle_quarter_patch_downloader
+*.test
+/vendor/

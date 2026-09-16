@@ -9,91 +9,64 @@ catalog (same catalog used by Enterprise Manager).
 
 Based on [getMOSPatch from Maris Elsins.](https://github.com/MarisElsins/getMOSPatch/)
 
-## Requirements
+A single static Go binary. Grab the binary for your
+platform from the [releases](../../releases/latest) page and run it.
 
-* Python >= 3.6
-* Packages listed on [requirements.txt](requirements.txt)
+## Install
 
-## Instructions
-
-* Ensure that the packages `python3` and `python3-pip` are installed (RHEL 7.x / OEL 7.x)
-* Install required packages with pip3
-
-  ```bash
-  pip3 install -r requirements.txt --user
-  ```
-
-* Download the latest [release](../../releases/latest) and unzip it on a
-  directory
-* Rename [config.json.template](config.json.template) to `config.json` and fill in the required variables
-* Set the execution permission
+* Download the latest [release](../../releases/latest) archive for your platform
+  (`oracle_quarter_patch_downloader_<version>_<os>_<arch>.tar.gz`, `.zip` on Windows),
+  verify it against `sha256sums.txt`, and extract the `oracle_quarter_patch_downloader` binary.
+* Copy [config.json.template](config.json.template) to `config.json` and fill in the required variables.
+* Alternatively, build from source (requires Go >= 1.22):
 
   ```bash
-  chmod +x oracle_quarter_patch_downloader.py
+  go build -o oracle_quarter_patch_downloader ./cmd/oracle_quarter_patch_downloader
   ```
 
 * Command-line options
 
   ```default
-  [lucas@vm01 oracle_quarter_patch_downloader]$ ./oracle_quarter_patch_downloader.py -h
-  usage: oracle_quarter_patch_downloader.py [-h] [--dry-run] [--debug]
-              [-f PATCH_LIST_FILE]
-              [-c CONFIG_FILE]
-              [-p [ORACLE_PASSWORD]]
-              [-u ORACLE_USERNAME] [-l] [-r]
-              [-j JOBS]
+  [lucas@vm01 oracle_quarter_patch_downloader]$ ./oracle_quarter_patch_downloader -h
+  usage: oracle_quarter_patch_downloader [-h] [--dry-run] [--debug] [-f PATCH_LIST_FILE] [-c CONFIG_FILE] [-p [ORACLE_PASSWORD]] [-u ORACLE_USERNAME] [-l] [-r] [-j JOBS] [--no-progress]
 
-  Downloads Oracle recommended patches for the current quarter. Alternatively
-  download patches specified in a csv file.
+  Downloads Oracle recommended patches for the current quarter. Alternatively download patches specified in a csv file.
 
-  optional arguments:
-    -h, --help            show this help message and exit
-    --dry-run             Returns the amount that will be downloaded (in MB) but
-        does not download the patches
-    --debug               Increases the level of information during the
-        execution
-    -f PATCH_LIST_FILE    Download the list of patches in the specified CSV
-        file. See patches.csv.template for an example. If this
-        is not specified, the recomended patches are
-        downloaded.
-    -c CONFIG_FILE, --config CONFIG_FILE
-        Path to the JSON config file. Defaults to config.json
-        in the script directory.
-    -p [ORACLE_PASSWORD], --password [ORACLE_PASSWORD]
-        Oracle support password. Prompted if not specified on
-        command line. Read from json config if omitted.
-    -u ORACLE_USERNAME, --user ORACLE_USERNAME
-        Username to connect to Oracle Support. Read from json
-        config if omitted.
-    -l, --list-platforms-only
-        Only prints the list of platform codes and names
-    -r, --refresh-catalog
-        Forcefully download a new em_catalog.zip
-    -j JOBS, --jobs JOBS  Maximum number of parallel file downloads.
-        Large files are additionally split into parallel
-        Range segments when the server honors them. Use 1
-        for sequential downloads. Defaults to 4.
-
+  options:
+    --dry-run                                  Returns the amount that will be downloaded (in MB) but does not download the patches
+    --debug                                    Increases the level of information during the execution
+    -f PATCH_LIST_FILE                         Download the list of patches in the specified CSV file. See patches.csv.template for an example. If this is not specified, the recomended patches are downloaded.
+    -c CONFIG_FILE, --config CONFIG_FILE       Path to the JSON config file. Defaults to config.json in the executable directory.
+    -p [ORACLE_PASSWORD], --password [ORACLE_PASSWORD] Oracle support password. Prompted if not specified on command line. Read from json config if omitted.
+    -u ORACLE_USERNAME, --user ORACLE_USERNAME Username to connect to Oracle Support. Read from json config if omitted.
+    -l, --list-platforms-only                  Only prints the list of platform codes and names
+    -r, --refresh-catalog                      Forcefully download a new em_catalog.zip
+    -j JOBS, --jobs JOBS                       Maximum number of parallel file downloads. Large files are additionally split into parallel Range segments when the server honors them. Use 1 for sequential downloads. Defaults to 4.
+    --no-progress                              Disable per-file progress bars and use plain log lines instead (also auto-disabled when stdout is not a TTY or NO_PROGRESS is set).
+    -h, --help                                 Show this help message and exit
   [lucas@vm01 oracle_quarter_patch_downloader]$
   ```
 
 * Use `-c/--config` to point at a different config file, e.g. one per
-  environment (local vs Docker). If omitted, `config.json` in the script
-  directory is used.
+  environment (local vs Docker). If omitted, `config.json` next to the
+  executable is used.
 
 * Downloads use up to 4 parallel files by default (`-j/--jobs`); files of
   100 MB or more are additionally split into parallel Range segments when
   `updates.oracle.com` honors them, otherwise they download single-stream.
+  At most one large file downloads in segments at a time (small files still
+  use all parallel slots) — this differs from the legacy Python version,
+  which allowed up to `jobs×4` concurrent streams and throttled itself
+  against Oracle's per-connection limits.
   Use `--jobs 1` for fully sequential downloads. In parallel mode a failed
   file is logged without aborting the remaining downloads.
-* Progress display: one live `tqdm` bar per concurrent file (up to the
-  `-j/--jobs` count) in both sequential and parallel modes; each finished
-  file additionally logs one `Downloaded <name> (<MB> MB)` line. Bars are
-  auto-disabled when stdout is not a TTY (Docker logs, redirects) or when
-  `NO_PROGRESS` is set / `--no-progress` is passed, leaving just the log
-  lines. Run with `--debug` to see Range-probe results and per-segment
+* Progress display: one live progress bar per concurrent file (up to the
+  `-j/--jobs` count); each finished file additionally logs one
+  `Downloaded <name> (<MB> MB)` line. Bars are auto-disabled when stderr
+  is not a TTY (Docker logs, redirects) or when `NO_PROGRESS` is set /
+  `--no-progress` is passed, leaving just the log lines. Run with
+  `--debug` to see Range-probe results and per-segment
   activity.
-
 ### Recomended Patches Mode
 
 * Recommended-patches mode only covers DB-family `RELEASE` components
@@ -108,10 +81,14 @@ Based on [getMOSPatch from Maris Elsins.](https://github.com/MarisElsins/getMOSP
 * List the platforms available and choose which ones should have the patches downloaded by filling the `platforms`
   section on `config.json`
 
+  ```bash
+  ./oracle_quarter_patch_downloader -l
+  ```
+
 * Run in dry-run mode to estimate the space needed
 
   ```bash
-  ./oracle_quarter_patch_downloader.py --dry-run
+  ./oracle_quarter_patch_downloader --dry-run
   ```
 
 * In case you need to restrict even further the releases for which the patches are downloaded, you can do so by adding
@@ -123,12 +100,12 @@ Based on [getMOSPatch from Maris Elsins.](https://github.com/MarisElsins/getMOSP
   * [Free Formatter - Web](https://www.freeformatter.com/json-escape.html)
   * [DevToys - Desktop/Win](https://devtoys.app/)
 
-* After modifying `config.json`, a new dry-run execution is suggested to confirm the changes are effective
+* After modifying `config.json`, a new dry-run execution is recommended to confirm the changes are effective
 
 * Run in normal mode to download the patches
 
   ```bash
-  nohup ./oracle_quarter_patch_downloader.py > oracle_quarter_patch_downloader.log 2>&1 &
+  nohup ./oracle_quarter_patch_downloader > oracle_quarter_patch_downloader.log 2>&1 &
   tail -100f oracle_quarter_patch_downloader.log
   ```
 
@@ -286,14 +263,15 @@ list of patches and platforms and download the relevant patch zip files. Use
 `patches.csv`, then use the following to download the patches:
 
   ```bash
-  ./oracle_quarter_patch_downloader.py -f patches.csv
+  ./oracle_quarter_patch_downloader -f patches.csv
   ```
 
 At present this will download every version of a patch file that is available.
 
 ### Docker
 
-If you already have Docker in place, it's possible to run the downloader the following way:
+If you already have Docker in place, it's possible to run the downloader the following way
+(the image is ~15 MB: a single static binary on `scratch`, no OS userland):
 
   ```bash
   sudo docker run -it --rm                                     \
@@ -320,6 +298,46 @@ If you already have Docker in place, it's possible to run the downloader the fol
     ghcr.io/lucaslellis/oracle_quarter_patch_downloader:latest         \
     --config /app/config.docker.json
   ```
+
+## Developing
+
+* Requires Go >= 1.22. The `go.mod` floor is load-bearing: CI builds and
+  tests on Go 1.22, and dependencies are pinned to versions compatible with
+  it. After any `go get`, reset the floor explicitly and verify:
+
+  ```bash
+  go mod edit -go=1.22 && go mod tidy && head -3 go.mod
+  go vet ./... && go test ./...
+  ```
+
+* Layout: `cmd/oracle_quarter_patch_downloader` (CLI), `internal/downloader`
+  (engine). Testdata under `internal/downloader/testdata` is sliced from a
+  real ARU catalog; the full-catalog golden test is local-only:
+
+  ```bash
+  ORACLE_TESTDATA=/path/to/target_with_em_catalog go test ./...
+  ```
+
+* Release flow: `develop` → merge to `main` → tag `vX.Y.Z` (lightweight,
+  `v`-prefixed) on `main` → `./build.sh` (calls `make dist`, bakes the tag
+  into the binary and the archive names) → push branches + tag →
+  `gh release create` with the `build/dist/*` assets. Tag push also triggers
+  Docker publish (`:latest` + version tag).
+
+  ```bash
+  git checkout main && git merge develop
+  git tag vX.Y.Z
+  ./build.sh
+  git push origin develop main vX.Y.Z
+  gh release create vX.Y.Z --title "vX.Y.Z" --notes "..." build/dist/*
+  ```
+
+## Legacy Python implementation
+
+The original Python implementation was removed on the Go branch; its last
+state lives in git history (`develop` at `6446de7`). For behavior questions,
+the Go port follows it verbatim — see `docs/GO_REWRITE_PLAN.md` and the
+per-function doc comments.
 
 ## References
 
