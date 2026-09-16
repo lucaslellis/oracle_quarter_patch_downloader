@@ -380,7 +380,7 @@ class OraclePatchDownloader:
                             " is password-protected. Download it manually"
                             " if you need it."
                         )
-                        logging.error(error_str)
+                        logging.warning(error_str)
                         continue
 
                     if dry_run_mode:
