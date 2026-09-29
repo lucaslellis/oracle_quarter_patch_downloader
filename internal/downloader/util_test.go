@@ -1,6 +1,8 @@
 package downloader
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -69,6 +71,101 @@ func TestSplitRanges(t *testing.T) {
 		if covered != c.total {
 			t.Errorf("splitRanges(%d, %d) covers %d bytes, want %d", c.total, c.n, covered, c.total)
 		}
+	}
+}
+
+// TestCheckContainedPath pins the exact escape boundary.
+//
+// The subtlety that makes this easy to get wrong: filepath.Join cleans a
+// ".." ONLY when a preceding path component absorbs it, so the depth
+// matters. "x/../f.zip" collapses back into the directory and is
+// contained; "../../f.zip" has nothing to absorb the first ".." and
+// escapes. A test that used a single "../escape.zip" to represent "an
+// escape" would pass for the wrong reason (it resolves exactly to the
+// target dir, which checkContainedPath rejects separately) and would
+// stop proving anything if the case were ever trimmed.
+func TestCheckContainedPath(t *testing.T) {
+	dir := t.TempDir()
+
+	// CONTAINED: must return nil. Nested names are legitimate because
+	// the verbatim extractor keeps slashes for non-Oracle URLs.
+	contained := []struct{ name, why string }{
+		{"f.zip", "plain name"},
+		{"sub/dir/f.zip", "nested but inside"},
+		{"./f.zip", "leading ./ is cleaned"},
+		{"a/b/../c.zip", "a '..' absorbed by the preceding 'b'"},
+		{"x/../f.zip", "single '..' with a component to absorb it"},
+	}
+	for _, tc := range contained {
+		if err := checkContainedPath(dir, tc.name); err != nil {
+			t.Errorf("checkContainedPath(%q) = %v, want nil (%s)", tc.name, err, tc.why)
+		}
+	}
+
+	// ESCAPES: must return an error.
+	escapes := []struct{ name, why string }{
+		{"../../etc/passwd", "two '..' with nothing left to absorb them"},
+		{"../../escape.zip", "two '..' with nothing left to absorb them"},
+		{"a/../../escape.zip", "'..' consumed 'a', second one escapes"},
+		{"sub/../../../../../etc/passwd", "deep traversal"},
+		{"..", "resolves to the parent of the target dir"},
+		{"", "empty name"},
+		{string(os.PathSeparator) + "abs.zip", "absolute path"},
+		{"../escape.zip", "resolves exactly to the target dir itself, not a child"},
+	}
+	for _, tc := range escapes {
+		if err := checkContainedPath(dir, tc.name); err == nil {
+			t.Errorf("checkContainedPath(%q) = nil, want error (%s)", tc.name, tc.why)
+		}
+	}
+}
+
+// TestCheckSubdir covers the directory side of containment: the CSV
+// `group` column and the catalog `version` string both reach
+// filepath.Join unsanitized, so a name-only guard would validate a
+// harmless file name against an already-escaped directory and pass.
+func TestCheckSubdir(t *testing.T) {
+	dir := t.TempDir()
+
+	// An empty subdir means "the target dir itself" and is legal.
+	for _, ok := range []string{
+		"",
+		"   ",
+		"CriticalPatches/OPatch",
+		"ok/sub",
+		"a/../b", // '..' absorbed by 'a': stays inside
+	} {
+		if err := checkSubdir(dir, ok); err != nil {
+			t.Errorf("checkSubdir(%q) = %v, want nil", ok, err)
+		}
+	}
+
+	for _, bad := range []string{
+		"..",
+		"../escape",
+		"../../etc",
+		"a/../../etc",
+		string(os.PathSeparator) + "abs",
+	} {
+		if err := checkSubdir(dir, bad); err == nil {
+			t.Errorf("checkSubdir(%q) = nil, want error", bad)
+		}
+	}
+}
+
+// TestCheckSubdirDetectsRealEscape is the regression that matters: with
+// "../../etc" the resolved directory really is outside the target, and a
+// name-only guard pointed at that directory would wrongly approve it.
+func TestCheckSubdirDetectsRealEscape(t *testing.T) {
+	dir := t.TempDir()
+	escaped := filepath.Join(dir, "../../etc")
+	if err := checkSubdir(dir, "../../etc"); err == nil {
+		t.Fatalf("checkSubdir allowed an escape to %q", escaped)
+	}
+	// The escaped path must not be reachable through the name guard
+	// either: this is the exact hole the subdir check closes.
+	if err := containmentError(dir, escaped, "../../etc"); err == nil {
+		t.Error("containmentError allowed a path outside the root")
 	}
 }
 

@@ -42,7 +42,7 @@ func usage(fs *flag.FlagSet) {
 	printFlag(fs, "--debug", "Increases the level of information during the execution")
 	printFlag(fs, "-f PATCH_LIST_FILE", "Download the list of patches in the specified CSV file. See patches.csv.template for an example. If this is not specified, the recomended patches are downloaded.")
 	printFlag(fs, "-c CONFIG_FILE, --config CONFIG_FILE", "Path to the JSON config file. Defaults to config.json in the executable directory.")
-	printFlag(fs, "-p [ORACLE_PASSWORD], --password [ORACLE_PASSWORD]", "Oracle support password. Prompted if not specified on command line. Read from json config if omitted.")
+	printFlag(fs, "-p [ORACLE_PASSWORD], --password [ORACLE_PASSWORD]", "Oracle support password. Prompted if not specified on command line. Read from the ORACLE_PASSWORD env var or json config if omitted (prefer the env var in scripts: -p is visible to other processes).")
 	printFlag(fs, "-u ORACLE_USERNAME, --user ORACLE_USERNAME", "Username to connect to Oracle Support. Read from json config if omitted.")
 	printFlag(fs, "-l, --list-platforms-only", "Only prints the list of platform codes and names")
 	printFlag(fs, "-r, --refresh-catalog", "Forcefully download a new em_catalog.zip")

@@ -51,6 +51,30 @@ bad,only,three,cols
 	}
 }
 
+// TestIsIgnored covers the `ignored` column (column 2): `CPU` and
+// `version` skip the line, blank downloads it.
+func TestIsIgnored(t *testing.T) {
+	for _, tc := range []struct {
+		val  string
+		want bool
+	}{
+		{"", false},
+		{"   ", false},
+		{"CPU", true},
+		{"cpu", true},
+		{" CPU ", true},
+		{"Version", true},
+		{"VERSION", true},
+		{"no", false},
+		{"yes", false},
+	} {
+		e := CSVPatchEntry{Ignored: tc.val}
+		if got := e.IsIgnored(); got != tc.want {
+			t.Errorf("IsIgnored(%q) = %v, want %v", tc.val, got, tc.want)
+		}
+	}
+}
+
 func TestResolveCSVPlatform(t *testing.T) {
 	platforms := map[string]string{"809": "Linux x86-64", "912": "Oracle Solaris on SPARC (64-bit)"}
 	cases := []struct {

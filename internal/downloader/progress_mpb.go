@@ -12,9 +12,13 @@ import (
 
 // barState tracks one file's line: absolute positions (the engine
 // reports cumulative bytes, so SetCurrent beats delta bookkeeping).
+// known records whether a real total has arrived yet: with an unknown
+// size the bar renders counters only, since a percentage of a
+// fabricated total is meaningless.
 type barState struct {
 	bar   *mpb.Bar
 	total int64
+	known bool
 }
 
 // BarManager draws one live line per concurrent file, mirroring
@@ -74,22 +78,29 @@ func (m *BarManager) Update(fileName string, fileSize, downloaded int64) {
 		if fileSize > 0 && downloaded >= fileSize {
 			return // already complete / skipped file: no flash
 		}
-		total := fileSize
-		if total <= 0 {
-			total = 1 // unknown size: rescaled on the final update
+		// With no total, mpb renders counters only: a percentage of a
+		// fabricated total is meaningless, and the old `total = 1`
+		// placeholder produced wild percentages until the real size
+		// arrived. A later update with a real size calls SetTotal,
+		// which mpb handles on the same bar.
+		st = &barState{total: fileSize, known: fileSize > 0}
+		decorators := []decor.Decorator{
+			decor.Name(shortName(fileName), decor.WC{W: 42}),
+			decor.CountersKibiByte("%d / %d"),
 		}
-		st = &barState{total: total, bar: m.cont.AddBar(total,
-			mpb.PrependDecorators(decor.Name(shortName(fileName), decor.WC{W: 42})),
-			mpb.AppendDecorators(
-				decor.Percentage(),
-				decor.CountersKibiByte("%d / %d"),
-			),
-		)}
+		if st.known {
+			decorators = append([]decor.Decorator{decor.Percentage()}, decorators...)
+		}
+		st.bar = m.cont.AddBar(fileSize,
+			mpb.PrependDecorators(decorators[0]),
+			mpb.AppendDecorators(decorators[1:]...),
+		)
 		m.bars[fileName] = st
 	}
 	if fileSize > 0 && st.total != fileSize {
 		st.total = fileSize
-		st.bar.SetTotal(fileSize, false)
+		st.known = true
+		st.bar.SetTotal(fileSize, true)
 	}
 	if fileSize > 0 && downloaded >= fileSize {
 		// Drop BEFORE the bar completes: mpb's Abort is a no-op on an
@@ -114,6 +125,13 @@ func (m *BarManager) CloseFile(fileName string) {
 
 // CloseAll drops every line (end of a batch). The container persists
 // for the next batch; finished lines stay gone (leave=False).
+//
+// The trailing newline MUST go through the container, never straight
+// to m.out: mpb renders from a background goroutine that flushes to
+// the same writer, so a direct write races the render loop and (on a
+// TTY) lands mid-redraw, corrupting mpb's cursor accounting. Writing
+// via m.cont takes the same synchronized path as LogWriter, which is
+// what keeps the blank line and the bars coordinated.
 func (m *BarManager) CloseAll() {
 	if m.disabled {
 		return
@@ -123,7 +141,15 @@ func (m *BarManager) CloseAll() {
 	for name := range m.bars {
 		m.dropLocked(name)
 	}
-	fmt.Fprintln(m.out)
+	fmt.Fprintln(m.logWriterLocked())
+}
+
+// logWriterLocked is LogWriter for callers already holding m.mu.
+func (m *BarManager) logWriterLocked() io.Writer {
+	if m.disabled || m.cont == nil {
+		return m.out
+	}
+	return m.cont
 }
 
 // Reset reopens the display for a new batch. (Lines are always dropped

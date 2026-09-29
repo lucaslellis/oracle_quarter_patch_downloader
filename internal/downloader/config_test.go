@@ -2,6 +2,7 @@ package downloader
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,6 +87,29 @@ func TestLoadConfigErrors(t *testing.T) {
 
 func strptr(s string) *string { return &s }
 
+// TestLoadConfigRejectsNullStrings: `"username": null` unmarshals
+// into a string as a silent no-op, which would connect as an empty
+// user. Each string field must reject it explicitly.
+func TestLoadConfigRejectsNullStrings(t *testing.T) {
+	base := func(u, p, td string) string {
+		return fmt.Sprintf(`{"username":%s,"password":%s,"platforms":[],"target_dir":%s,`+
+			`"ignored_releases":[],"ignored_description_words":[]}`, u, p, td)
+	}
+	for _, tc := range []struct{ name, body string }{
+		{"null username", base("null", `"pw"`, `"/tmp"`)},
+		{"null password", base(`"user"`, "null", `"/tmp"`)},
+		{"null target_dir", base(`"user"`, `"pw"`, "null")},
+		{"number username", base("123", `"pw"`, `"/tmp"`)},
+		{"null platforms", `{"username":"u","password":"p","platforms":null,"target_dir":"/tmp",` +
+			`"ignored_releases":[],"ignored_description_words":[]}`},
+	} {
+		path := writeConfig(t, tc.body)
+		if _, err := LoadConfig(path, false); err == nil {
+			t.Errorf("%s: expected an error, got nil", tc.name)
+		}
+	}
+}
+
 func TestResolveUsername(t *testing.T) {
 	if got := ResolveUsername("cli", "json"); got != "cli" {
 		t.Errorf("got %q, want cli", got)
@@ -114,5 +138,30 @@ func TestResolvePassword(t *testing.T) {
 		return "", errors.New("no tty")
 	}); err == nil {
 		t.Error("expected prompt error, got nil")
+	}
+}
+
+// TestResolvePasswordEnvPrecedence: -p > ORACLE_PASSWORD > config.json.
+func TestResolvePasswordEnvPrecedence(t *testing.T) {
+	noPrompt := func() (string, error) {
+		t.Error("must not prompt when a password is available")
+		return "", nil
+	}
+	// env wins over config.
+	t.Setenv(EnvPassword, "from-env")
+	got, err := ResolvePassword("", "from-json", noPrompt)
+	if err != nil || got != "from-env" {
+		t.Errorf("env precedence: got %q, %v", got, err)
+	}
+	// flag wins over env.
+	got, err = ResolvePassword("from-flag", "from-json", noPrompt)
+	if err != nil || got != "from-flag" {
+		t.Errorf("flag precedence: got %q, %v", got, err)
+	}
+	// config is the last resort.
+	t.Setenv(EnvPassword, "")
+	got, err = ResolvePassword("", "from-json", noPrompt)
+	if err != nil || got != "from-json" {
+		t.Errorf("config fallback: got %q, %v", got, err)
 	}
 }

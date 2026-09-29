@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -348,4 +349,58 @@ func allPlatformNames(t *testing.T, base string) []string {
 		}
 	}
 	return names
+}
+
+// TestCatalogPartialNotAccepted verifies a truncated catalog download
+// is never left at the final name. A partial zip with a fresh mtime
+// would satisfy catalogFresh() and break the next run with a missing
+// aru_platforms.xml.
+func TestCatalogPartialNotAccepted(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/download/em_catalog.zip", func(w http.ResponseWriter, r *http.Request) {
+		// Announce more than we send, then hang up: io.Copy sees a
+		// short body -> an error -> no rename.
+		w.Header().Set("Content-Length", "1000")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("partial"))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		if hj, ok := w.(http.Hijacker); ok {
+			conn, _, err := hj.Hijack()
+			if err == nil {
+				conn.Close()
+			}
+		}
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	dir := t.TempDir()
+	d := New("u", "p", nil, dir, 1)
+	if err := d.EnsureCatalog(context.Background(), srv.URL); err == nil {
+		t.Fatal("expected a truncated catalog download to fail")
+	}
+	if _, err := os.Stat(d.catalogZipPath()); !os.IsNotExist(err) {
+		t.Error("a partial catalog must not exist at the final path")
+	}
+	if _, err := os.Stat(d.catalogPartPath()); !os.IsNotExist(err) {
+		t.Error("a failed catalog download must clean up its .part staging file")
+	}
+}
+
+// TestDownloadOraclePatchRequiresLogon guards the InitializeDownloader
+// precondition: it must return an error, not a silent 1-byte "success".
+func TestDownloadOraclePatchRequiresLogon(t *testing.T) {
+	dir := t.TempDir()
+	d := New("u", "p", nil, dir, 1)
+	n, err := d.DownloadOraclePatch(context.Background(), "http://example.invalid",
+		knownAHFPatchNumber, PatchTypeAHF, nil, true)
+	var sup *SupportError
+	if !errors.As(err, &sup) {
+		t.Fatalf("want SupportError without logon, got %v (n=%d)", err, n)
+	}
+	if n != 0 {
+		t.Errorf("n = %d, want 0", n)
+	}
 }

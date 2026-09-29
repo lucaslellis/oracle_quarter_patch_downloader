@@ -97,7 +97,9 @@ func run(args []string) int {
 	}
 
 	prog := downloader.NewBarManager(opts.Jobs, opts.NoProgress)
-	defer prog.CloseAll()
+	// No deferred CloseAll: RunDownloadTasks/RunDownloadSequential own
+	// the batch lifecycle and close their own display. A second
+	// CloseAll here emitted an extra blank separator line per run.
 	// Phase 2: route logs through the bar container so lines print
 	// above the running bars (a no-op returning stderr when disabled).
 	setupLogging(level, prog.LogWriter())
@@ -202,6 +204,10 @@ func runPatchList(ctx context.Context, dler *downloader.Downloader, opts *Option
 			return total, ctx.Err()
 		}
 		slog.Debug(fmt.Sprintf("Downloading Patch %s for platform %s", e.PatchNumber, e.PlatformField))
+		if e.IsIgnored() {
+			slog.Debug(fmt.Sprintf("Skipping patch %s: ignored column is %q", e.PatchNumber, e.Ignored))
+			continue
+		}
 		code, skip := downloader.ResolveCSVPlatform(platforms, e.PlatformField)
 		if skip {
 			slog.Warn(downloader.CSVPlatformWarning(e.PlatformField, e.PatchNumber))

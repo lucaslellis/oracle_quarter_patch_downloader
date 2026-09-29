@@ -45,6 +45,11 @@ func (d *Downloader) GetPatchInfo(ctx context.Context, baseURL, patchNumber, pla
 		return nil, err
 	}
 	defer resp.Body.Close()
+	// An expired session answers with an error/login page, which would
+	// otherwise surface as a confusing XML parse error.
+	if resp.StatusCode != http.StatusOK {
+		return nil, NewSupportError(fmt.Sprintf("patch search for %s: unexpected HTTP status %d", patchNumber, resp.StatusCode))
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
 		return nil, err
@@ -106,6 +111,11 @@ func (d *Downloader) BuildDownloadLinks(ctx context.Context, baseURL, patchNumbe
 		resp, err := d.client.http.Do(req)
 		if err != nil {
 			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return nil, NewSupportError(fmt.Sprintf("link search for patch %s platform %s: unexpected HTTP status %d",
+				patchNumber, code, resp.StatusCode))
 		}
 		pageLinks, err := zipLinks(resp.Body)
 		resp.Body.Close()
@@ -239,8 +249,10 @@ func (d *Downloader) ListAllPlatforms() (map[string]string, error) {
 // checksum fetched per link inside the task.
 func (d *Downloader) DownloadOraclePatch(ctx context.Context, baseURL, patchNumber string, patchType PatchType, prog Progress, dryRun bool) (int64, error) {
 	if !d.loggedIn {
-		errorf("Please call InitializeDownloader() first")
-		return 1, nil
+		// A real error, not a byte count: returning a silent 1 with a
+		// nil error let a failed AHF/OPatch flow report success and
+		// still contribute 1 byte to the total.
+		return 0, NewSupportError("Please call InitializeDownloader() first")
 	}
 	codes := make([]string, 0, len(d.catalog.Platforms))
 	for code := range d.catalog.Platforms {
@@ -251,6 +263,9 @@ func (d *Downloader) DownloadOraclePatch(ctx context.Context, baseURL, patchNumb
 	if err != nil {
 		return 0, err
 	}
+	// patchType is one of the internal PatchType constants
+	// (ahf/opatch), never user input, so this join cannot escape and
+	// needs no checkSubdir guard.
 	destDir := filepath.Join(d.targetDir, string(patchType))
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return 0, err
@@ -287,6 +302,7 @@ func (d *Downloader) DownloadQuarterPatches(ctx context.Context, baseURL string,
 	if err != nil {
 		return 0, err
 	}
+	// PatchTypeQuarter is an internal constant: safe by construction.
 	destDir := filepath.Join(d.targetDir, string(PatchTypeQuarter))
 	var total int64
 	var tasks []DownloadTask
@@ -312,6 +328,18 @@ func (d *Downloader) DownloadQuarterPatches(ctx context.Context, baseURL string,
 			continue
 		}
 		if isExpressionIgnored(relRes, comp.Version) {
+			continue
+		}
+		// platName goes through normalizeDirectoryName (every
+		// non-[A-Za-z0-9_.-] run collapses to "_", so it cannot
+		// escape), but comp.Version is the raw catalog string and is
+		// not normalized. Validate it for the same reason the CSV
+		// group column is validated: a components.xml version
+		// containing ".." would otherwise resolve patchDir outside
+		// the quarter_patches tree.
+		if err := checkSubdir(destDir, comp.Version); err != nil {
+			warnf("Skipping recommendation with unsafe version %q (cid=%q plat=%q): %s",
+				comp.Version, key.CID, key.Platform, err)
 			continue
 		}
 		patchDir := filepath.Join(destDir, comp.Version, normalizeDirectoryName(platName))
@@ -346,7 +374,15 @@ func (d *Downloader) DownloadQuarterPatches(ctx context.Context, baseURL string,
 					warnf("Skipping file with invalid size %q: %s", file.Size, file.Name)
 					continue
 				}
-				total += size
+				// A dry run reports only what is still missing, so an
+				// already-downloaded file contributes 0. The listing
+				// itself is emitted by DownloadLink (and the patch
+				// description just above), and is unaffected.
+				if dryRun {
+					total += dryRunContribution(patchDir, file.Name, size)
+				} else {
+					total += size
+				}
 				label := file.Name
 				if strings.TrimSpace(patch.Description) != "" {
 					label = fmt.Sprintf("%s - %s", patch.Description, file.Name)
@@ -379,8 +415,20 @@ func (d *Downloader) DownloadQuarterPatches(ctx context.Context, baseURL string,
 // DownloadPatchFiles downloads one CSV-listed patch for a numeric
 // platform code into subdir, mirroring download_patch_files. description
 // (the CSV text column) prefixes log labels as "<desc> - <file>".
+//
+// subdir is the CSV `group` column and reaches filepath.Join unsanitized,
+// so it is validated BEFORE MkdirAll: without this check a group of
+// "../../etc" resolves the destination outside target_dir, and the
+// per-file name guard in DownloadLink would approve a harmless file name
+// against an already-escaped directory. An escaping group is refused
+// with a warning and contributes 0, matching the per-line isolation
+// policy used elsewhere; the batch continues.
 func (d *Downloader) DownloadPatchFiles(ctx context.Context, baseURL, patchNumber, platformCode, subdir string, prog Progress, dryRun bool, description string) (int64, error) {
 	dldir := filepath.Join(d.targetDir, subdir)
+	if err := checkSubdir(d.targetDir, subdir); err != nil {
+		warnf("Skipping patch %s: group %q is not a valid subdirectory of the target dir (%s)", patchNumber, subdir, err)
+		return 0, nil
+	}
 	if err := os.MkdirAll(dldir, 0o755); err != nil {
 		return 0, err
 	}
