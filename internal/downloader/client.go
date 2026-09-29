@@ -30,17 +30,42 @@ func refuseRedirects(_ *http.Request, _ []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
-// NewClient builds a Client with its own cookie jar.
-//
-// Timeout model (mirroring requests timeout=30 semantics: connect + idle
-// between bytes, never a total deadline): no Client.Timeout — a total
-// deadline would kill slow large files. Response headers must arrive
-// within requestTimeout (the connect phase); stalled bodies are caught
-// by the per-chunk idle watchdog in the download loops.
+// NewClient builds a Client with its own cookie jar, sized for the
+// default parallelism (NewClientPooled is what production uses).
 func NewClient() *Client {
+	return newClient(defaultPooledConns)
+}
+
+// defaultPooledConns is the idle-connection budget when the caller
+// does not know its parallelism (tests, zero-arg NewClient).
+const defaultPooledConns = 8
+
+// newClient builds a Client whose transport keeps maxConns idle
+// connections per host.
+//
+// Pool sizing is load-bearing for throughput: http.Transport defaults
+// MaxIdleConnsPerHost to 2, so with `-j 4` and up to 4 Range segments
+// per large file every request past the second opened a fresh TCP+TLS
+// connection and the idle pool was thrashed. The production value is
+// maxWorkers + maxSegmentsPerFile (see New).
+//
+// Timeout model (mirroring requests timeout=30 semantics: connect +
+// idle between bytes, never a total deadline): no Client.Timeout — a
+// total deadline would kill slow large files. Response headers must
+// arrive within requestTimeout (the connect phase); stalled bodies are
+// caught by the per-chunk idle watchdog in the download loops.
+func newClient(maxConns int) *Client {
+	if maxConns < 1 {
+		maxConns = 1
+	}
 	jar, _ := cookiejar.New(nil)
 	transport := &http.Transport{
 		ResponseHeaderTimeout: requestTimeout,
+		TLSHandshakeTimeout:   requestTimeout,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          maxConns,
+		MaxIdleConnsPerHost:   maxConns,
+		MaxConnsPerHost:       0, // unbounded: the semaphore is the limiter
 	}
 	return &Client{
 		http: &http.Client{

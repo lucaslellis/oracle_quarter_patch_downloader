@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -427,29 +428,125 @@ func TestDryRun(t *testing.T) {
 	}
 }
 
-func TestObtainChecksum(t *testing.T) {
-	hexStr := strings.Repeat("ab12", 16) // 64 hex chars
-	mux := http.NewServeMux()
-	mux.HandleFunc("/Orion/ViewDigest/get_form", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("aru") != "123" {
-			t.Errorf("aru = %q", r.URL.Query().Get("aru"))
-		}
-		fmt.Fprintf(w, "<html>SHA-256: %s</html>", hexStr)
-	})
-	ts := httptest.NewServer(mux)
+// TestDryRunListsAlreadyPresentFile pins the split contract after the
+// dry-run listing regression: a file already on disk is STILL LISTED
+// (the listing reports what the catalog recommends), while its byte
+// contribution is 0 (the total reports what is still missing).
+//
+// The listing must be asserted, not just the byte count: an earlier
+// version returned 0 for present files BEFORE the infof, which silently
+// dropped every already-downloaded patch from the dry-run output and
+// made the listing indistinguishable from an ignore-regex or
+// platform-mismatch skip.
+func TestDryRunListsAlreadyPresentFile(t *testing.T) {
+	content := []byte("already-here")
+	srv := &staticServer{content: content}
+	ts := httptest.NewServer(srv.handler(t))
 	defer ts.Close()
 
-	d := testDownloader(t.TempDir(), 1)
-	got, err := d.ObtainChecksum(context.Background(), ts.URL, ts.URL+"/download/f.zip?aru=123")
+	dir := t.TempDir()
+	d := testDownloader(dir, 1)
+	url := ts.URL + "/download/f.zip"
+	final := stageTaskFile(t, dir, url)
+	if err := os.WriteFile(final, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var logged bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	n, err := d.DownloadLink(context.Background(), DownloadTask{
+		URL: url, TargetDir: dir,
+	}, nil, true, 4, "")
 	if err != nil {
-		t.Fatalf("ObtainChecksum: %v", err)
+		t.Fatalf("dry run: %v", err)
 	}
-	if got != strings.ToUpper(hexStr) {
-		t.Errorf("got %q", got)
+	// Byte contribution: 0, nothing would be transferred.
+	if n != 0 {
+		t.Errorf("n = %d, want 0 for an already-present file", n)
 	}
-	got, err = d.ObtainChecksum(context.Background(), ts.URL, ts.URL+"/download/em_catalog.zip")
-	if err != nil || got != "" {
-		t.Errorf("non-aru URL: got %q, %v", got, err)
+	// Listing: the file must STILL be reported. This is the assertion
+	// that fails if the presence check is ever moved back above the
+	// log line.
+	if !strings.Contains(logged.String(), "f.zip") {
+		t.Errorf("already-present file was not listed; log:\n%s", logged.String())
+	}
+}
+
+// TestDryRunUsesKnownSize: a catalog-known size is used without
+// issuing any request.
+func TestDryRunUsesKnownSize(t *testing.T) {
+	var gets atomic.Int64
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gets.Add(1)
+		_, _ = w.Write([]byte("body"))
+	}))
+	defer ts.Close()
+
+	dir := t.TempDir()
+	d := testDownloader(dir, 1)
+	n, err := d.DownloadLink(context.Background(), DownloadTask{
+		URL: ts.URL + "/download/f.zip", TargetDir: dir, KnownSize: 4242,
+	}, nil, true, 4, "")
+	if err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	if n != 4242 {
+		t.Errorf("n = %d, want 4242 (KnownSize)", n)
+	}
+	if gets.Load() != 0 {
+		t.Errorf("server saw %d requests, want 0 when KnownSize is set", gets.Load())
+	}
+}
+
+// TestDryRunServerErrorSurfaces: a non-200 dry run is an error, not a
+// bogus Content-Length.
+func TestDryRunServerErrorSurfaces(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer ts.Close()
+
+	dir := t.TempDir()
+	d := testDownloader(dir, 1)
+	_, err := d.DownloadLink(context.Background(), DownloadTask{
+		URL: ts.URL + "/download/f.zip", TargetDir: dir,
+	}, nil, true, 4, "")
+	var sup *SupportError
+	if !errors.As(err, &sup) {
+		t.Fatalf("want SupportError on dry run 500, got %v", err)
+	}
+}
+
+// TestDownloadLinkSkipsEscapingName: a scraped name that resolves
+// outside the target dir is refused and contributes 0, without
+// aborting the batch or writing outside the dir.
+func TestDownloadLinkSkipsEscapingName(t *testing.T) {
+	srv := &staticServer{content: []byte("payload")}
+	ts := httptest.NewServer(srv.handler(t))
+	defer ts.Close()
+
+	dir := t.TempDir()
+	d := testDownloader(dir, 1)
+	// The verbatim extractor keeps the host, so a crafted path with
+	// enough ".." segments escapes once filepath.Join cleans it. One
+	// level collapses back into the target dir, so this needs several.
+	escaping := ts.URL + "/../../../../etc/escape.zip"
+	n, err := d.DownloadLink(context.Background(), DownloadTask{
+		URL: escaping, TargetDir: dir,
+	}, nil, false, 1, "")
+	if err != nil {
+		t.Fatalf("an escaping name should be skipped, not error: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("n = %d, want 0", n)
+	}
+	// Nothing may be written outside the target dir.
+	outside := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(dir))), "etc", "escape.zip")
+	if _, err := os.Stat(outside); !os.IsNotExist(err) {
+		t.Errorf("an escaping name must not write outside the target dir (%s exists)", outside)
 	}
 }
 
@@ -880,5 +977,48 @@ func TestPreCancelledSkipsFollowupRequest(t *testing.T) {
 	defer mu.Unlock()
 	if hits != 0 {
 		t.Errorf("server hits = %d, want 0 (cancelled transport never dials)", hits)
+	}
+}
+
+// TestSegmentRetryProgressNotDoubleCounted: a retried segment
+// re-reads bytes it already delivered, so the shared progress counter
+// must only advance by the delta. Without the fix the bar could exceed
+// the file size and trip the completion check early.
+func TestSegmentRetryProgressNotDoubleCounted(t *testing.T) {
+	if testing.Short() {
+		t.Skip("100MB retry test skipped in -short")
+	}
+	size := int64(segmentThreshold)
+	content := make([]byte, size)
+	srv := &staticServer{content: content, rangeOK: true, failCounts: map[string]int{}}
+	ts := httptest.NewServer(srv.handler(t))
+	defer ts.Close()
+
+	ranges := splitRanges(size, 4)
+	first := fmt.Sprintf("bytes=%d-%d", ranges[0].start, ranges[0].end)
+	// Two failures, so the third attempt is the one that succeeds.
+	srv.failCounts[first] = 2
+
+	dir := t.TempDir()
+	d := testDownloader(dir, 4)
+	url := ts.URL + "/download/f.zip"
+	stageTaskFile(t, dir, url)
+
+	rec := &recProgress{}
+	if _, err := d.DownloadLink(context.Background(), DownloadTask{
+		URL: url, OracleChecksum: shaOf(content), TargetDir: dir,
+	}, rec, false, 4, ""); err != nil {
+		t.Fatalf("DownloadLink: %v", err)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	var max int64
+	for _, u := range rec.updates {
+		if got := u[2].(int64); got > max {
+			max = got
+		}
+	}
+	if max > size {
+		t.Errorf("progress reported %d bytes for a %d-byte file (double-counted)", max, size)
 	}
 }

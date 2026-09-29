@@ -37,7 +37,7 @@ platform from the [releases](../../releases/latest) page and run it.
     --debug                                    Increases the level of information during the execution
     -f PATCH_LIST_FILE                         Download the list of patches in the specified CSV file. See patches.csv.template for an example. If this is not specified, the recomended patches are downloaded.
     -c CONFIG_FILE, --config CONFIG_FILE       Path to the JSON config file. Defaults to config.json in the executable directory.
-    -p [ORACLE_PASSWORD], --password [ORACLE_PASSWORD] Oracle support password. Prompted if not specified on command line. Read from json config if omitted.
+    -p [ORACLE_PASSWORD], --password [ORACLE_PASSWORD] Oracle support password. Prompted if not specified on command line. Read from the ORACLE_PASSWORD env var or json config if omitted (prefer the env var in scripts: -p is visible to other processes).
     -u ORACLE_USERNAME, --user ORACLE_USERNAME Username to connect to Oracle Support. Read from json config if omitted.
     -l, --list-platforms-only                  Only prints the list of platform codes and names
     -r, --refresh-catalog                      Forcefully download a new em_catalog.zip
@@ -50,6 +50,12 @@ platform from the [releases](../../releases/latest) page and run it.
 * Use `-c/--config` to point at a different config file, e.g. one per
   environment (local vs Docker). If omitted, `config.json` next to the
   executable is used.
+
+* Password precedence: `-p/--password` → `ORACLE_PASSWORD` environment
+  variable → `password` in `config.json`. Prefer the environment
+  variable in scripts and CI: a password passed with `-p` is visible to
+  every process on the host via `ps`. An empty `ORACLE_PASSWORD` is
+  treated as unset.
 
 * Downloads use up to 4 parallel files by default (`-j/--jobs`); files of
   100 MB or more are additionally split into parallel Range segments when
@@ -267,6 +273,14 @@ list of patches and platforms and download the relevant patch zip files. Use
   ```
 
 At present this will download every version of a patch file that is available.
+
+The `group` column is a subdirectory relative to `target_dir` (e.g.
+`CriticalPatches/OPatch`). It is used to build the destination path, so a
+value that would resolve outside `target_dir` — such as `../../etc` — is
+refused with a warning and that line is skipped, rather than writing
+outside the target directory. The same applies to the `version` segment
+in recommended-patches mode. The `CPU`/`version` value in the second
+column skips the line entirely.
 
 ### Docker
 

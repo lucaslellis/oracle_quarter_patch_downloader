@@ -34,13 +34,17 @@ func New(username, password string, wantedPlatforms []string, targetDir string, 
 	if maxWorkers <= 0 {
 		maxWorkers = 1
 	}
+	// Size the idle pool for the worst case the engine can reach: every
+	// worker slot filled plus the segment fan-out of the single
+	// concurrent segmented file.
+	pooled := maxWorkers + maxSegmentsPerFile
 	return &Downloader{
 		username:        username,
 		password:        password,
 		wantedPlatforms: wantedPlatforms,
 		targetDir:       targetDir,
 		maxWorkers:      maxWorkers,
-		client:          NewClient(),
+		client:          newClient(pooled),
 		idleTimeout:     requestTimeout,
 		segmentedSem:    make(chan struct{}, 1),
 	}

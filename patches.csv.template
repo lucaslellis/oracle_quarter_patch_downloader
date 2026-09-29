@@ -1,7 +1,8 @@
 # Fields are as follows:
 # - Patch ID - Patch number as per a simple search. Generally forms part of the
 #   filename.
-# - CPU|Version|blank - Currently unused.
+# - CPU|Version|blank - If set to CPU or Version (case-insensitive), the line is
+#   skipped. Leave blank to download.
 # - Description - Description for convenience of the user.
 # - Group - Subdirectory to place the patch into.
 # - OS (Linux x86-64 | Microsoft Windows x64 (64-bit)) for Generic leave blank

@@ -148,6 +148,12 @@ func (d *Downloader) ObtainChecksum(ctx context.Context, baseURL, url string) (s
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		// An expired session or an Oracle error page must not read as
+		// "no checksum available" — that silently downgrades the
+		// download to unverified. Fail fast instead.
+		return "", NewSupportError(fmt.Sprintf("checksum for aru=%s: unexpected HTTP status %d", aru, resp.StatusCode))
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return "", err
@@ -155,6 +161,9 @@ func (d *Downloader) ObtainChecksum(ctx context.Context, baseURL, url string) (s
 	if sha := sha256Re.FindString(string(body)); sha != "" {
 		return strings.ToUpper(sha), nil
 	}
+	// 200 but no digest: Oracle served a page we do not understand.
+	// Warn loudly — the file still downloads, but unverified.
+	warnf("No SHA-256 digest found for aru=%s in the ViewDigest response; downloading %s without checksum verification", aru, url)
 	return "", nil
 }
 
@@ -193,6 +202,24 @@ func VerifyChecksum(targetDir, fileName, oracleHex string) error {
 func fileExistsWithSize(targetDir, fileName string, size int64) bool {
 	st, err := os.Stat(filepath.Join(targetDir, fileName))
 	return err == nil && st.Size() == size
+}
+
+// dryRunContribution returns the byte count a dry run should report for
+// one file: 0 when it is already on disk at the right size, otherwise
+// its full size. This is what makes the dry-run TOTAL reflect only what
+// a real run would still fetch.
+//
+// It deliberately does NOT suppress the file's log line. The listing is
+// what the dry run is for: it reports what the catalog RECOMMENDS.
+// Skipping the line for already-present files made a missing line
+// indistinguishable from an ignore-regex drop, a platform mismatch, or a
+// password-protected patch.
+func dryRunContribution(targetDir, fileName string, size int64) int64 {
+	if size > 0 && fileExistsWithSize(targetDir, fileName, size) {
+		debugf("Dry run: %s already present, 0 bytes", fileName)
+		return 0
+	}
+	return size
 }
 
 // contentLength parses a Content-Length header value; absent/invalid → 0.
@@ -236,6 +263,17 @@ func (d *Downloader) ProbeRangeSupport(ctx context.Context, url string) int64 {
 func (d *Downloader) downloadRange(url string, start, end int64, part *os.File, done *atomic.Int64, fileName string, fileSize int64, prog Progress, w *idleWatchdog) error {
 	debugf("Segment start for %s: bytes=%d-%d", fileName, start, end)
 	var lastErr error
+	// counted is how many bytes of THIS segment have already been
+	// added to the shared progress counter, measured from the
+	// segment's own start. A retried attempt rewinds `off` back to
+	// start and re-reads bytes it already delivered, so adding raw
+	// per-chunk sizes across attempts double-counted them and the bar
+	// could exceed 100%, tripping the completion check early. Only
+	// the delta past `counted` is added. The baseline is deliberately
+	// relative to `start` (not 0): off is an absolute file offset, so
+	// a segment starting at 78 MB would otherwise add its start offset
+	// on its first chunk.
+	var counted int64
 	for range segmentRetries {
 		if cancelled(w.ctx) {
 			return w.loopErr()
@@ -251,9 +289,25 @@ func (d *Downloader) downloadRange(url string, start, end int64, part *os.File, 
 		}
 		err = func() error {
 			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusPartialContent {
+			// Status classification matters here. Only a 200 to a
+			// ranged request means the server ignored Range (fall
+			// back to single-stream). A transient error status (5xx,
+			// 429, 408) says nothing about Range support and must be
+			// retried instead: treating it as "not honored" aborted
+			// the whole segmented download and re-fetched the file
+			// single-stream, while sibling segments were still
+			// writing and adding to the shared progress counter.
+			switch {
+			case resp.StatusCode == http.StatusPartialContent:
+				// Proceed with the ranged body below.
+			case resp.StatusCode == http.StatusOK:
+				// The server answered a ranged request with the full
+				// body: Range is not honored.
 				return fmt.Errorf("%w: bytes=%d-%d answered %s",
 					errFallbackToSingleStream, start, end, resp.Status)
+			default:
+				return NewSupportError(fmt.Sprintf("segment %s bytes=%d-%d answered %s",
+					fileName, start, end, resp.Status))
 			}
 			buf := make([]byte, chunkSize)
 			off := start
@@ -269,7 +323,10 @@ func (d *Downloader) downloadRange(url string, start, end int64, part *os.File, 
 					}
 					off += int64(n)
 					if prog != nil {
-						prog.Update(fileName, fileSize, done.Add(int64(n)))
+						if delta := (off - start) - counted; delta > 0 {
+							counted = off - start
+							prog.Update(fileName, fileSize, done.Add(delta))
+						}
 					}
 				}
 				if rerr != nil {
@@ -411,13 +468,17 @@ func (d *Downloader) downloadSegmented(ctx context.Context, url, fileName string
 	}
 	if errors.Is(serr, errFallbackToSingleStream) {
 		debugf("Range not honored for %s (%s); retrying single-stream", fileName, serr)
-		if _, serr := d.downloadSingleStream(ctx, url, partPath, fileName, prog, nil, w); serr != nil {
+		// Report what the fallback body actually delivered, not the
+		// probe's totalSize: if the server's Content-Range total was
+		// stale, the accounting and the file on disk would disagree.
+		written, serr := d.downloadSingleStream(ctx, url, partPath, fileName, prog, nil, w)
+		if serr != nil {
 			return 0, serr
 		}
 		if err := os.Rename(partPath, finalPath); err != nil {
 			return 0, err
 		}
-		return totalSize, nil
+		return written, nil
 	}
 	// User cancel (or any context error): keep .part for resume.
 	// Anything else — transient failures including idle stalls, like
@@ -439,15 +500,44 @@ func (d *Downloader) DownloadLink(ctx context.Context, task DownloadTask, prog P
 		label = fileName
 	}
 
+	// The verbatim extractor keeps scheme/host slashes for non-Oracle
+	// URLs, so a malformed or crafted link can name a path that
+	// resolves outside the target dir. Refuse it here, at the single
+	// choke point where every download's destination is derived, and
+	// skip the file (0 bytes) rather than aborting the batch.
+	if err := checkContainedPath(task.TargetDir, fileName); err != nil {
+		warnf("Skipping %s: %s", task.URL, err)
+		if prog != nil {
+			prog.CloseFile(fileName)
+		}
+		return 0, nil
+	}
+
 	if dryRun {
+		// The label is listed for EVERY task, including files already
+		// on disk (see dryRunContribution). The byte count, not the
+		// presence of the line, says what is still missing.
+		//
+		// Prefer the catalog size: it is already known, so the probe
+		// request is pure overhead on a dry run.
+		if task.KnownSize > 0 {
+			infof("%s", task.displayOr(fileName))
+			return dryRunContribution(task.TargetDir, fileName, task.KnownSize), nil
+		}
 		resp, err := d.client.authenticatedGet(ctx, task.URL, nil)
 		if err != nil {
 			return 0, err
 		}
+		// Non-200 bodies are error pages; their Content-Length is not
+		// a patch size, so reporting it would over-state the run.
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+			resp.Body.Close()
+			return 0, NewSupportError(fmt.Sprintf("dry run %s: unexpected HTTP status %d", task.URL, resp.StatusCode))
+		}
 		size := contentLength(resp)
 		resp.Body.Close()
 		infof("%s", task.displayOr(fileName))
-		return size, nil
+		return dryRunContribution(task.TargetDir, fileName, size), nil
 	}
 
 	var rangedTotal int64
@@ -644,8 +734,9 @@ func (d *Downloader) RunDownloadSequential(ctx context.Context, tasks []Download
 				return total, ctx.Err()
 			}
 			if prog != nil {
+				// One key only: bars are registered under the file
+				// name, not the display label.
 				prog.CloseFile(extractFileNameFromURL(task.URL))
-				prog.CloseFile(label)
 			}
 			if errors.Is(err, ErrChecksumMismatch) {
 				infof("%s checksum does not match Oracle's checksum. Please remove it manually and download it again.", label)

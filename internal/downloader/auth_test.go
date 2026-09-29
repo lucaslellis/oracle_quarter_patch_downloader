@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -142,6 +143,32 @@ func TestLogonUnexpectedStatus(t *testing.T) {
 	var sup *SupportError
 	if !errors.As(err, &sup) || !strings.Contains(err.Error(), "Unexpected HTTP status code from login: 500") {
 		t.Errorf("want unexpected-status SupportError, got %T (%v)", err, err)
+	}
+}
+
+// TestLogonRedirectLoopCap guards the maxLogonHops bound: a server
+// that redirects to itself must fail with a SupportError instead of
+// hanging forever (the logon client never reads a body, so the idle
+// watchdog would never fire).
+func TestLogonRedirectLoopCap(t *testing.T) {
+	var seen atomic.Int64
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		seen.Add(1)
+		// Always bounce back to /Orion/Services/download.
+		w.Header().Set("Location", "/Orion/Services/download")
+		w.WriteHeader(http.StatusFound)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	err := NewClient().Logon(context.Background(), srv.URL, "u", "p")
+	var sup *SupportError
+	if !errors.As(err, &sup) || !strings.Contains(err.Error(), "redirects") {
+		t.Fatalf("want redirect-cap SupportError, got %T (%v)", err, err)
+	}
+	if got := seen.Load(); got > maxLogonHops+1 {
+		t.Errorf("server saw %d requests, want <= %d", got, maxLogonHops+1)
 	}
 }
 

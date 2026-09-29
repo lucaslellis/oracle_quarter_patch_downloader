@@ -3,8 +3,12 @@
 package downloader
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -111,6 +115,78 @@ func splitRanges(totalSize int64, numSegments int) []byteRange {
 		start = end + 1
 	}
 	return ranges
+}
+
+// checkContainedPath reports an error when name would resolve outside
+// dir. The verbatim filename extractor strips only the
+// `https://*.oracle.com/` prefix, so any other URL keeps its
+// scheme/host slashes in the name (a documented Python-parity quirk
+// that the httptest-based tests rely on). filepath.Join then cleans
+// `..` segments, so a link like `https://host/../../etc/x.zip` would
+// write outside the target dir.
+//
+// The check is deliberately on the RESOLVED path rather than on the
+// presence of a slash: a nested-but-contained name is legitimate, so
+// only genuine escapes are refused.
+func checkContainedPath(dir, name string) error {
+	if name == "" {
+		return errors.New("empty file name")
+	}
+	if filepath.IsAbs(name) {
+		return fmt.Errorf("absolute file name %q", name)
+	}
+	cleanDir := filepath.Clean(dir)
+	resolved := filepath.Clean(filepath.Join(cleanDir, name))
+	if resolved == cleanDir {
+		return fmt.Errorf("file name %q resolves to the target directory itself", name)
+	}
+	return containmentError(cleanDir, resolved, name)
+}
+
+// checkSubdir reports an error when joining subdir onto dir would
+// resolve outside dir. This is the directory-side counterpart of
+// checkContainedPath, and it matters because the CSV `group` column
+// reaches filepath.Join unsanitized: with group="../../etc" the
+// resolved directory is already outside target_dir, and a
+// checkContainedPath call pointed at THAT directory would happily
+// approve a harmless file name. Guarding only the file name therefore
+// leaves the directory itself unchecked.
+//
+// An empty subdir is allowed: it means "the target dir itself", which
+// is a legitimate destination and is the one case where the resolved
+// path equals dir.
+func checkSubdir(dir, subdir string) error {
+	if strings.TrimSpace(subdir) == "" {
+		return nil
+	}
+	if filepath.IsAbs(subdir) {
+		return fmt.Errorf("subdirectory %q is an absolute path", subdir)
+	}
+	cleanDir := filepath.Clean(dir)
+	resolved := filepath.Clean(filepath.Join(cleanDir, subdir))
+	if resolved == cleanDir {
+		// Only reachable when subdir is a no-op such as "x/..";
+		// that is the target dir itself, which checkSubdir allows.
+		return nil
+	}
+	return containmentError(cleanDir, resolved, subdir)
+}
+
+// containmentError returns the escape error for a resolved path that
+// sits outside root, or nil when it is contained. Shared by
+// checkContainedPath and checkSubdir so the "is this an escape?"
+// decision exists in exactly one place.
+func containmentError(root, resolved, name string) error {
+	// filepath.Rel errors when the two paths cannot be related at all
+	// (different volumes), which is itself an escape.
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil {
+		return fmt.Errorf("path %q escapes the target directory", name)
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return fmt.Errorf("path %q escapes the target directory", name)
+	}
+	return nil
 }
 
 // normalizeDirectoryName mirrors

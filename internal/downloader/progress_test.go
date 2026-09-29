@@ -5,15 +5,38 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/acarl005/stripansi"
 )
 
+// syncBuffer is a concurrency-safe sink for the bar container. mpb
+// renders from a background goroutine that flushes to the output
+// writer, so a plain bytes.Buffer is written while the test reads it —
+// a real data race under -race. Production uses os.Stderr, which has
+// no such torn-read problem.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
+}
+
 // enabledManager bypasses TTY detection to exercise the bar lifecycle
 // deterministically.
-func enabledManager(out *bytes.Buffer) *BarManager {
+func enabledManager(out *syncBuffer) *BarManager {
 	return newBarManagerWithWriter(out, 4, false)
 }
 
@@ -44,7 +67,7 @@ func TestBarManagerDefaultsToStderr(t *testing.T) {
 }
 
 func TestBarManagerLifecycle(t *testing.T) {
-	var buf bytes.Buffer
+	var buf syncBuffer
 	m := enabledManager(&buf)
 	m.Update("f.zip", 100, 0)  // creates
 	m.Update("f.zip", 100, 40) // advances
@@ -56,7 +79,7 @@ func TestBarManagerLifecycle(t *testing.T) {
 	if len(m.bars) != 0 {
 		t.Errorf("bars = %d, want 0 after completion", len(m.bars))
 	}
-	m2buf := &bytes.Buffer{}
+	m2buf := &syncBuffer{}
 	m2 := enabledManager(m2buf)
 	m2.Update("done.zip", 100, 100) // already complete → no flash
 	m2.CloseAll()
@@ -79,7 +102,7 @@ func TestBarManagerConcurrentLines(t *testing.T) {
 	// The reported bug: with the old single-writer backend, concurrent
 	// files redrew one shared line. With mpb, each file owns a line, so
 	// both names must appear in the rendered output.
-	var buf bytes.Buffer
+	var buf syncBuffer
 	m := newBarManagerWithWriter(&buf, 4, false)
 	m.Update("alpha.zip", 100, 30)
 	m.Update("beta.zip", 100, 60)
@@ -123,7 +146,7 @@ func TestLogWriterRouting(t *testing.T) {
 	}
 	// Enabled: through the container; lines arrive (flushed on the
 	// refresh cycle, so poll briefly).
-	var buf bytes.Buffer
+	var buf syncBuffer
 	m2 := newBarManagerWithWriter(&buf, 4, false)
 	w := m2.LogWriter()
 	if w == nil {

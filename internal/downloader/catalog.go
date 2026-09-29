@@ -64,16 +64,26 @@ func (d *Downloader) catalogZipPath() string {
 	return filepath.Join(d.targetDir, catalogZipName)
 }
 
+// catalogPartPath is where a catalog download is staged. The zip is
+// only renamed into place once complete, so an interrupted run can
+// never leave a truncated zip whose fresh mtime makes catalogFresh()
+// accept it (which used to break the next run on a missing
+// aru_platforms.xml).
+func (d *Downloader) catalogPartPath() string {
+	return filepath.Join(d.targetDir, catalogZipName+".part")
+}
+
 func (d *Downloader) catalogDirPath() string {
 	return filepath.Join(d.targetDir, catalogDirName)
 }
 
 // CleanupResources removes em_catalog.zip and em_catalog/, mirroring
 // cleanup_downloader_resources (powers -r/--refresh-catalog and stale
-// catalog replacement).
+// catalog replacement). Any staged .part goes with it.
 func (d *Downloader) CleanupResources() {
 	os.RemoveAll(d.catalogDirPath())
 	os.Remove(d.catalogZipPath())
+	os.Remove(d.catalogPartPath())
 }
 
 // catalogFresh reports whether em_catalog.zip exists and is <24h old.
@@ -125,15 +135,32 @@ func (d *Downloader) downloadCatalog(ctx context.Context, baseURL string) error 
 	if resp.StatusCode != http.StatusOK {
 		return NewSupportError(fmt.Sprintf("catalog download: unexpected HTTP status %d", resp.StatusCode))
 	}
-	out, err := os.Create(d.catalogZipPath())
+	// Stage into a .part and rename on success (same convention as the
+	// segmented patch downloads): a partial zip must never sit at the
+	// final name with a fresh mtime.
+	partPath := d.catalogPartPath()
+	out, err := os.Create(partPath)
 	if err != nil {
 		return err
 	}
 	defer out.Close()
-	if _, err := io.Copy(out, &watchReader{r: resp.Body, w: w}); err != nil {
+	_, copyErr := io.Copy(out, &watchReader{r: resp.Body, w: w})
+	if copyErr != nil {
 		if w.ctx.Err() != nil {
+			os.Remove(partPath)
 			return w.loopErr()
 		}
+		// Transient failure: drop the staging file so the next run
+		// starts clean.
+		os.Remove(partPath)
+		return copyErr
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(partPath)
+		return err
+	}
+	if err := os.Rename(partPath, d.catalogZipPath()); err != nil {
+		os.Remove(partPath)
 		return err
 	}
 	return nil

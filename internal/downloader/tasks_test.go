@@ -48,6 +48,89 @@ func TestGetPatchInfo(t *testing.T) {
 	}
 }
 
+// TestDownloadPatchFilesRejectsEscapingGroup is the end-to-end
+// regression for the directory-side containment gap: the CSV `group`
+// column reaches filepath.Join unsanitized, so "../../etc" resolved the
+// destination outside target_dir and the per-file name guard approved a
+// harmless file name against an already-escaped directory. The escaping
+// group must be refused BEFORE MkdirAll, contribute 0, and leave the
+// batch usable for the next (valid) line.
+func TestDownloadPatchFilesRejectsEscapingGroup(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(searchFixture))
+	}))
+	defer ts.Close()
+
+	// The target dir is a SUBDIRECTORY of the temp root, and the escape
+	// group is sized to land back inside that temp root. This matters:
+	// if the guard were ever removed, "../../etc" from a bare t.TempDir()
+	// would create /tmp/etc — a real directory outside anything this test
+	// owns. Keeping the blast radius inside t.TempDir() makes a failing
+	// mutation self-cleaning.
+	root := t.TempDir()
+	dir := filepath.Join(root, "work")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := New("u", "p", nil, dir, 1)
+
+	escapeDir := filepath.Join(root, "escape-marker")
+	n, err := d.DownloadPatchFiles(context.Background(), ts.URL, "123", "226",
+		"../../escape-marker", nil, false, "desc")
+	if err != nil {
+		t.Fatalf("an escaping group should be skipped, not error: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("n = %d, want 0", n)
+	}
+	if _, err := os.Stat(escapeDir); !os.IsNotExist(err) {
+		t.Errorf("an escaping group must not create %q", escapeDir)
+	}
+
+	// Batch isolation: a valid group immediately afterwards still works.
+	// Platform "999" matches no patch in searchFixture, so this exercises
+	// the full construction path (including MkdirAll) without any network
+	// request to the fixture's hard-coded updates.oracle.com host.
+	if _, err := d.DownloadPatchFiles(context.Background(), ts.URL, "123", "999",
+		"ok/sub", nil, false, "desc"); err != nil {
+		t.Fatalf("a valid group after a rejected one must still work: %v", err)
+	}
+	if st, err := os.Stat(filepath.Join(dir, "ok", "sub")); err != nil || !st.IsDir() {
+		t.Errorf("valid group dir not created: %v", err)
+	}
+}
+
+// TestDownloadQuarterPatchesRejectsEscapingVersion covers the same hole
+// on the recommended-patches path: platName is normalized but
+// comp.Version is the raw catalog string, so a version containing ".."
+// would resolve patchDir outside the quarter_patches tree.
+func TestDownloadQuarterPatchesRejectsEscapingVersion(t *testing.T) {
+	// Same containment discipline as the group test: the escape target
+	// stays inside t.TempDir() so a failing mutation cannot write
+	// anywhere real.
+	root := t.TempDir()
+	dir := filepath.Join(root, "work")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := New("u", "p", nil, dir, 1)
+	cat := walkCatalog("https://example.invalid/f.zip", "AAA")
+	cat.Components["6501"] = ReleaseComponent{
+		CID: "6501", Version: "../../escape-marker", Name: "Oracle Database",
+	}
+	d.catalog = cat
+
+	// Dry run: it must skip the bucket rather than create the dir.
+	if _, err := d.DownloadQuarterPatches(context.Background(), "https://example.invalid",
+		nil, nil, nil, true); err != nil {
+		t.Fatalf("DownloadQuarterPatches: %v", err)
+	}
+	escapeDir := filepath.Join(root, "escape-marker")
+	if _, err := os.Stat(escapeDir); !os.IsNotExist(err) {
+		t.Errorf("an escaping version must not create %q", escapeDir)
+	}
+}
+
 const simpleSearchFixture = `<html><head><title>x</title></head><body>
 <p>broken <a href="/download/p1_Linux-x86-64.zip?aru=10">p1</a> tail
 <a href="/docs/readme.exe">nope</a>

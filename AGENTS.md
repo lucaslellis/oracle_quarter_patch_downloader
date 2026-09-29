@@ -40,8 +40,40 @@ dependencies. The legacy Python implementation was removed from this branch (las
   platform = generic platform `2000`; RAW-field numeric (padded numerics like `" 809 "` are NOT numeric, `"0809"` →
   `"809"`) = platform code; otherwise must exactly match `-l` platform name on the raw field or the line is skipped.
 - `em_catalog.zip` in `target_dir` is reused if <24h old; use `-r/--refresh-catalog` (`CleanupResources()`) to force redownload.
+  The download stages into `em_catalog.zip.part` and renames on success, so an interrupted run can never leave a truncated zip whose
+  fresh mtime would satisfy `catalogFresh()` (that used to break the next run on a missing `aru_platforms.xml`). `CleanupResources()`
+  removes the `.part` too.
 - Oracle auth quirk: login requires `User-Agent: Wget/1.20.3` and manual redirect handling (301/302/307 only,
-  `CheckRedirect` refuses). Do not "simplify" to automatic redirects.
+  `CheckRedirect` refuses). Do not "simplify" to automatic redirects. The manual walk is capped at `maxLogonHops` (10): the logon client
+  never reads a body, so a redirect loop would otherwise hang forever with no watchdog to fire.
+- `ObtainChecksum` fails fast on a non-200 (an expired session must not read as "no checksum available" and silently downgrade a
+  download to unverified). A 200 without a 64-hex token warns and skips verification.
+- Segment status classification is load-bearing in `downloadRange`: only a **200** to a ranged request means "Range not honored" and
+  triggers the single-stream fallback. A transient 5xx/429/408 says nothing about Range support and must be **retried** — treating it
+  as a fallback aborted the segmented download and re-fetched the whole file while sibling segments were still writing. The
+  `counted` progress baseline is relative to `start` (not 0), because `off` is an absolute file offset.
+- The HTTP `Transport` idle pool is sized to `maxWorkers + maxSegmentsPerFile` (see `newClient`); the `http.Transport` default of
+  `MaxIdleConnsPerHost: 2` thrashed connections under load. Do not reintroduce the default.
+- Progress bars and logs SHARE stderr and mpb renders from a background goroutine: **never write to the bar output writer directly**
+  (use `LogWriter()` / `logWriterLocked()`), or you race the render loop and corrupt its cursor accounting. `BarManager.CloseAll`
+  does this deliberately. Tests use the `syncBuffer` wrapper in `progress_test.go` for the same reason.
+- Path containment has TWO sides, both required. `checkContainedPath` (`util.go`, called from `DownloadLink`) guards the FILE name;
+  `checkSubdir` guards the DIRECTORY. The directory side is not optional: the CSV `group` column and the catalog `comp.Version` both reach
+  `filepath.Join` unsanitized, so a name-only guard would validate a harmless file name against an already-escaped directory and pass. Both
+  funnel through `containmentError` so the escape decision lives in one place. `platName` is safe by `normalizeDirectoryName`; `patchType` is an
+  internal constant.
+- Containment checks are on the RESOLVED path, not on slash presence: non-Oracle URLs keep their scheme/host slashes (documented parity quirk the
+  httptest tests rely on). `filepath.Join` cleans a `..` only when a preceding component absorbs it (`x/../f.zip` is contained), so an escape
+  needs the depth to exceed it — test URLs need several `../`, not one. A test using a single `../escape.zip` proves nothing: it is rejected for
+  resolving exactly to the target dir, a different branch. `TestCheckContainedPath` pins this boundary.
+- Escape tests must keep their blast radius inside `t.TempDir()` (target dir = a SUBDIRECTORY of the temp root). Asserting on a bare
+  `t.TempDir()` target means a failing mutation test creates real dirs in `/tmp` that nothing cleans up.
+- Password precedence is `-p` flag > `ORACLE_PASSWORD` env > `config.json` (`ResolvePassword`). `-p` is visible via `ps`, so document
+  the env var for scripts and CI.
+- The CSV `ignored` column (column 2) is now honored: `CPU`/`version` skips the line (`CSVPatchEntry.IsIgnored`). Python parsed and
+  ignored it; do not "restore" that.
+- `config.json` string fields reject an explicit `null`: unmarshalling `null` into a string is a silent no-op that would otherwise
+  connect as an empty user.
 - HTML scraping uses `golang.org/x/net/html` (lenient parser — Oracle HTML is broken), pinned to a go1.22-compatible
   version (see floor rule above); link match is substring `.zip` on raw hrefs. Checksum comparison is uppercased
   SHA-256. Existing file with matching `content-length` size is skipped, then checksummed; on `ErrChecksumMismatch`

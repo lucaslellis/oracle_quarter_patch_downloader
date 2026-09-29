@@ -67,6 +67,23 @@ func ParseCSVList(r io.Reader) (entries []CSVPatchEntry, warnings []string, err 
 	return entries, warnings, nil
 }
 
+// IsIgnored reports whether the CSV `ignored` column (column 2) marks
+// this line as deliberately skipped. The column accepts `CPU` or
+// `version` (case-insensitive, trimmed) to skip a line; blank means
+// download it.
+//
+// The Python implementation parsed this column and then ignored it;
+// honoring it is a deliberate improvement. Entries carrying CPU are
+// usually superseded by the recommendation set, and `version` rows
+// pin an old release that a user typically wants left out.
+func (e CSVPatchEntry) IsIgnored() bool {
+	switch strings.ToLower(strings.TrimSpace(e.Ignored)) {
+	case "cpu", "version":
+		return true
+	}
+	return false
+}
+
 // ResolveCSVPlatform maps a CSV platform field to a platform code,
 // mirroring handle_file: a numeric field is the code itself, a blank
 // field means the generic platform (2000), otherwise the field must

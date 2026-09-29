@@ -2,6 +2,7 @@ package downloader
 
 import (
 	"os"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 )
@@ -40,10 +41,17 @@ func notIn(s string, opts ...string) bool {
 	return true
 }
 
-// shortName mirrors the tqdm desc=file_name[:40] truncation.
+// shortName mirrors the tqdm desc=file_name[:40] truncation, but cuts
+// on a rune boundary: a raw byte prefix can split a multi-byte rune
+// and render as mojibake in the bar name.
 func shortName(fileName string) string {
-	if len(fileName) > 40 {
-		return fileName[:40]
+	if len(fileName) <= 40 {
+		return fileName
 	}
-	return fileName
+	// Truncate to at most 40 bytes, then drop any trailing partial rune.
+	cut := fileName[:40]
+	for len(cut) > 0 && !utf8.ValidString(cut) {
+		cut = cut[:len(cut)-1]
+	}
+	return cut
 }
