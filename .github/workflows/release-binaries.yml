@@ -27,6 +27,8 @@ jobs:
             ext: .exe
           - goos: darwin
             goarch: arm64
+          - goos: darwin
+            goarch: amd64
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

@@ -1,7 +1,7 @@
 BINARY := oracle_quarter_patch_downloader
 VERSION := $(shell git describe --tags --abbrev=0 2>/dev/null || echo dev)
 LDFLAGS := -X main.version=$(VERSION)
-DIST_PLATFORMS := linux/amd64 linux/arm64 windows/amd64 darwin/arm64
+DIST_PLATFORMS := linux/amd64 linux/arm64 windows/amd64 darwin/arm64 darwin/amd64
 DIST_FILES := config.json.template patches.csv.template README.md LICENSE
 
 .PHONY: build vet test cross clean dist
@@ -22,6 +22,7 @@ cross:
 	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o /dev/null ./...
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o /dev/null ./...
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /dev/null ./...
+	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -o /dev/null ./...
 
 # Version-stamped release archives under build/ (replaces the legacy
 # build.sh zip flow): one archive per platform holding the binary plus
