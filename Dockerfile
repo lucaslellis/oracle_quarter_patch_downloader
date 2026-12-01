@@ -1,7 +1,7 @@
 # Multi-stage build: compile the static Go binary, ship it on scratch.
-# Builder pins go1.22 (the go.mod floor) so the shipped binary never
+# Builder pins go1.25 (the go.mod floor) so the shipped binary never
 # depends on a newer toolchain than CI enforces.
-FROM golang:1.22-bookworm AS builder
+FROM golang:1.25-bookworm AS builder
 
 WORKDIR /src
 COPY go.mod go.sum ./

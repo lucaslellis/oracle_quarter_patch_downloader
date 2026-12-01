@@ -16,8 +16,8 @@ dependencies. The legacy Python implementation was removed from this branch (las
 - `docs/GO_REWRITE_PLAN.md` — original port plan (historical; behavior notes still useful).
 
 ## Run
-- Requires Go >= 1.22. The `go 1.22` floor in `go.mod` is load-bearing: after ANY `go get`, run
-  `go mod edit -go=1.22 && go mod tidy` and confirm `head -3 go.mod` still says `go 1.22` (`go get` silently bumps the
+- Requires Go >= 1.25. The `go 1.25.0` floor in `go.mod` is load-bearing: after ANY `go get`, run
+  `go mod edit -go=1.25.0 && go mod tidy` and confirm `head -3 go.mod` still says `go 1.25.0` (`go get` silently bumps the
   directive toward the local toolchain — this has bitten twice: progressbar/x/sync, then x/term/x/sys).
 - `cp config.json.template config.json` + fill `username`, `password`, `target_dir`, `platforms`; then
   `go run ./cmd/oracle_quarter_patch_downloader --dry-run` before real runs.
@@ -26,7 +26,7 @@ dependencies. The legacy Python implementation was removed from this branch (las
   `ORACLE_TESTDATA=/path/to/target_with_em_catalog go test ./...` (skipped otherwise; never in CI).
 - Release archives: `./build.sh` (requires the tag first; calls `make dist VERSION=<tag>`, bakes it in via ldflags).
 - Docker image publishes only on git tags via `.github/workflows/docker-publish.yml`; floor guard + vet/test run on
-  push/PR via `.github/workflows/go-ci.yml` (Go 1.22 job).
+  push/PR via `.github/workflows/go-ci.yml` (Go 1.25 job).
 
 ## Gotchas
 - `config.json` defaults to next-to-the-executable (`DefaultConfigPath()`), not cwd; `-c/--config` overrides
@@ -74,7 +74,7 @@ dependencies. The legacy Python implementation was removed from this branch (las
   ignored it; do not "restore" that.
 - `config.json` string fields reject an explicit `null`: unmarshalling `null` into a string is a silent no-op that would otherwise
   connect as an empty user.
-- HTML scraping uses `golang.org/x/net/html` (lenient parser — Oracle HTML is broken), pinned to a go1.22-compatible
+- HTML scraping uses `golang.org/x/net/html` (lenient parser — Oracle HTML is broken), pinned to a floor-compatible
   version (see floor rule above); link match is substring `.zip` on raw hrefs. Checksum comparison is uppercased
   SHA-256. Existing file with matching `content-length` size is skipped, then checksummed; on `ErrChecksumMismatch`
   the file is kept and only logged — user must delete it manually and rerun. Cancel (Ctrl-C) keeps partials too

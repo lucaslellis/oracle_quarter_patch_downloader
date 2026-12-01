@@ -18,7 +18,7 @@ platform from the [releases](../../releases/latest) page and run it.
   (`oracle_quarter_patch_downloader_<version>_<os>_<arch>.tar.gz`, `.zip` on Windows),
   verify it against `sha256sums.txt`, and extract the `oracle_quarter_patch_downloader` binary.
 * Copy [config.json.template](config.json.template) to `config.json` and fill in the required variables.
-* Alternatively, build from source (requires Go >= 1.22):
+* Alternatively, build from source (requires Go >= 1.25):
 
   ```bash
   go build -o oracle_quarter_patch_downloader ./cmd/oracle_quarter_patch_downloader
@@ -315,12 +315,12 @@ If you already have Docker in place, it's possible to run the downloader the fol
 
 ## Developing
 
-* Requires Go >= 1.22. The `go.mod` floor is load-bearing: CI builds and
-  tests on Go 1.22, and dependencies are pinned to versions compatible with
+* Requires Go >= 1.25. The `go.mod` floor is load-bearing: CI builds and
+  tests on Go 1.25, and dependencies are pinned to versions compatible with
   it. After any `go get`, reset the floor explicitly and verify:
 
   ```bash
-  go mod edit -go=1.22 && go mod tidy && head -3 go.mod
+  go mod edit -go=1.25.0 && go mod tidy && head -3 go.mod
   go vet ./... && go test ./...
   ```
 
